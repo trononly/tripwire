@@ -60,6 +60,7 @@ export default function Send({ simKey }: { simKey?: string | null }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const [favOpen, setFavOpen] = useState(false);
+  const [favEditId, setFavEditId] = useState<string | null>(null);
   // Clearing is safe only for the payment just made, not a random receipt
   // hours later.
   const startedAt = useRef(0);
@@ -190,6 +191,10 @@ export default function Send({ simKey }: { simKey?: string | null }) {
             vibrateIfEnabled(8);
             setPhone(formatPhoneInput(f.phone));
           },
+          onEdit: () => {
+            setFavEditId(f.id);
+            setFavOpen(true);
+          },
         }))}
         onManage={() => setFavOpen(true)}
       />
@@ -278,12 +283,16 @@ export default function Send({ simKey }: { simKey?: string | null }) {
 
       <FavouritesSheet
         open={favOpen}
-        onOpenChange={setFavOpen}
+        onOpenChange={(open) => {
+          setFavOpen(open);
+          if (!open) setFavEditId(null);
+        }}
         title={
           tab === "send" ? "Send Money favourites" : "Pochi favourites"
         }
         favourites={fav.favourites}
         loading={fav.loading}
+        focusId={favEditId}
         picking={fav.picking}
         canPick={fav.canPick}
         defaultPhone={phoneOk ? normalizePhone(phone) : ""}

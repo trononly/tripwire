@@ -58,6 +58,7 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const [favOpen, setFavOpen] = useState(false);
+  const [favEditId, setFavEditId] = useState<string | null>(null);
   const startedAt = useRef(0);
 
   useEffect(() => {
@@ -206,6 +207,10 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
             currentAccount,
           ),
           onPick: () => pickFavourite(f),
+          onEdit: () => {
+            setFavEditId(f.id);
+            setFavOpen(true);
+          },
         }))}
         emptyTitle="Save your regular bills"
         emptyHint="Save a paybill or till for one-tap paying"
@@ -343,10 +348,14 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
 
       <LipaFavouritesSheet
         open={favOpen}
-        onOpenChange={setFavOpen}
+        onOpenChange={(open) => {
+          setFavOpen(open);
+          if (!open) setFavEditId(null);
+        }}
         kind={tab}
         favourites={fav.favourites}
         loading={fav.loading}
+        focusId={favEditId}
         defaultNumber={currentNumber}
         defaultAccount={currentAccount}
         onAdd={fav.add}

@@ -22,6 +22,8 @@ export interface LipaFavouritesSheetProps {
 	kind: LipaKind;
 	favourites: LipaFavourite[];
 	loading: boolean;
+	/** Row to open in edit mode, set when a chip is held on Lipa. */
+	focusId?: string | null;
 	defaultNumber: string;
 	defaultAccount: string;
 	onAdd: (
@@ -46,6 +48,7 @@ export function LipaFavouritesSheet({
 	kind,
 	favourites,
 	loading,
+	focusId,
 	defaultNumber,
 	defaultAccount,
 	onAdd,
@@ -164,6 +167,7 @@ export function LipaFavouritesSheet({
 					<FavouritesList
 						items={items}
 						loading={loading}
+						focusId={focusId}
 						onRename={onRename}
 						onRemove={onRemove}
 						onReorder={onReorder}
