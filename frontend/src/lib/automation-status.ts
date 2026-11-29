@@ -82,18 +82,26 @@ export function batteryGuidance(
 }
 
 /**
+ * True while a run may still be driving the phone dialog. These are the only
+ * states where a foreground return or a timeout is an outcome, not noise.
+ */
+export function isQuickEntryInFlight(status: string): boolean {
+	return (
+		status === "starting" ||
+		status === "step" ||
+		status === "awaiting-pin" ||
+		status === "awaiting-confirm"
+	);
+}
+
+/**
  * Whether a new guided run may start. A run in flight (or an active session
  * that has not reported a terminal state) must never be replaced: a second
  * dial could duplicate a payment.
  */
 export function canStartQuickEntry(status: string, active: boolean): boolean {
 	if (active) return false;
-	return !(
-		status === "starting" ||
-		status === "step" ||
-		status === "awaiting-pin" ||
-		status === "awaiting-confirm"
-	);
+	return !isQuickEntryInFlight(status);
 }
 
 /**

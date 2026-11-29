@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 
+import { useLongPress } from "@/hooks/use-long-press";
 import { cn } from "@/lib/utils";
 
 export interface FavouriteChip {
@@ -7,6 +8,8 @@ export interface FavouriteChip {
 	name: string;
 	active?: boolean;
 	onPick: () => void;
+	/** Hold (or right-click) opens management focused on this favourite. */
+	onEdit?: () => void;
 }
 
 export interface FavouritesRowProps {
@@ -16,6 +19,28 @@ export interface FavouritesRowProps {
 	emptyHint?: string;
 	/** Chip label cap; the management sheet shows the full name. */
 	max?: number;
+}
+
+function FavouriteChipButton({ item }: { item: FavouriteChip }) {
+	const longPress = useLongPress(() => item.onEdit?.());
+
+	return (
+		<button
+			type="button"
+			onClick={item.onPick}
+			aria-pressed={item.active}
+			title={item.onEdit ? "Hold to edit" : undefined}
+			{...(item.onEdit ? longPress : {})}
+			className={cn(
+				"min-h-9 select-none whitespace-nowrap rounded-lg px-3 text-[13px] font-medium transition-colors",
+				item.active
+					? "bg-foreground text-background"
+					: "bg-accent text-accent-foreground hover:bg-accent/70",
+			)}
+		>
+			{item.name}
+		</button>
+	);
 }
 
 export function FavouritesRow({
@@ -47,20 +72,7 @@ export function FavouritesRow({
 	return (
 		<div className="flex flex-wrap gap-2">
 			{shown.map((item) => (
-				<button
-					key={item.id}
-					type="button"
-					onClick={item.onPick}
-					aria-pressed={item.active}
-					className={cn(
-						"min-h-9 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium transition-colors",
-						item.active
-							? "bg-foreground text-background"
-							: "bg-accent text-accent-foreground hover:bg-accent/70",
-					)}
-				>
-					{item.name}
-				</button>
+				<FavouriteChipButton key={item.id} item={item} />
 			))}
 			<button
 				type="button"

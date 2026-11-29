@@ -2,7 +2,7 @@
 // is small (pure lib functions plus one component render), and a single
 // file keeps the whole contract visible without hunting across folders.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 import { Browser } from "@wailsio/runtime";
@@ -1055,45 +1055,64 @@ describe("FavouritesRow", () => {
 		fireEvent.click(chip);
 		expect(onPick).toHaveBeenCalledOnce();
 	});
+
+	it("opens the editor when a chip is held, without picking it", () => {
+		vi.useFakeTimers();
+		try {
+			const onPick = vi.fn();
+			const onEdit = vi.fn();
+			render(
+				<FavouritesRow
+					items={[
+						{
+							id: "f1",
+							name: "Mama Jane",
+							onPick,
+							onEdit,
+						},
+					]}
+					onManage={vi.fn()}
+				/>,
+			);
+			const chip = screen.getByRole("button", { name: /mama jane/i });
+			fireEvent.touchStart(chip, {
+				touches: [{ clientX: 10, clientY: 10 }],
+			});
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			expect(onEdit).toHaveBeenCalledOnce();
+			fireEvent.touchEnd(chip, { changedTouches: [] });
+			expect(onPick).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reaches the editor from a right-click on desktop", () => {
+		const onEdit = vi.fn();
+		render(
+			<FavouritesRow
+				items={[
+					{
+						id: "f1",
+						name: "Mama Jane",
+						onPick: vi.fn(),
+						onEdit,
+					},
+				]}
+				onManage={vi.fn()}
+			/>,
+		);
+		fireEvent.contextMenu(
+			screen.getByRole("button", { name: /mama jane/i }),
+		);
+		expect(onEdit).toHaveBeenCalledOnce();
+	});
 });
 
 describe("FavouritesList", () => {
-	it("reorders with the keyboard drag handle and persists the full id order", async () => {
-		const onReorder = vi.fn().mockResolvedValue(true);
-		render(
-			<FavouritesList
-				items={[
-					{ id: "a", name: "Alice" },
-					{ id: "b", name: "Bob" },
-				]}
-				onRename={vi.fn()}
-				onRemove={vi.fn()}
-				onReorder={onReorder}
-			/>,
-		);
-		fireEvent.click(screen.getByRole("button", { name: /^reorder$/i }));
-		fireEvent.keyDown(
-			screen.getByRole("button", { name: /reorder alice/i }),
-			{ key: "ArrowDown" },
-		);
-		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
-	});
-
-	it("reorders by dragging the grip", async () => {
-		const onReorder = vi.fn().mockResolvedValue(true);
-		render(
-			<FavouritesList
-				items={[
-					{ id: "a", name: "Alice" },
-					{ id: "b", name: "Bob" },
-				]}
-				onRename={vi.fn()}
-				onRemove={vi.fn()}
-				onReorder={onReorder}
-			/>,
-		);
-		fireEvent.click(screen.getByRole("button", { name: /^reorder$/i }));
-
+	function mockRowRects() {
 		screen.getAllByRole("listitem").forEach((row, index) => {
 			vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
 				top: index * 48,
@@ -1107,13 +1126,194 @@ describe("FavouritesList", () => {
 				toJSON: () => ({}),
 			} as DOMRect);
 		});
+	}
 
-		const grip = screen.getByRole("button", { name: /reorder alice/i });
-		fireEvent.pointerDown(grip, { pointerId: 7, button: 0, clientY: 24 });
-		fireEvent.pointerMove(grip, { pointerId: 7, clientY: 72 });
-		fireEvent.pointerUp(grip, { pointerId: 7, clientY: 72 });
+	it("has no reorder mode button and no always-visible row actions", () => {
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={vi.fn()}
+			/>,
+		);
+		expect(
+			screen.queryByRole("button", { name: /^reorder$/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /^done$/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /rename alice/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /remove alice/i }),
+		).not.toBeInTheDocument();
+	});
 
+	it("reorders with the keyboard on a focused row and persists the full id order", async () => {
+		const onReorder = vi.fn().mockResolvedValue(true);
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={onReorder}
+			/>,
+		);
+		fireEvent.keyDown(
+			screen.getByRole("listitem", { name: /alice/i }),
+			{ key: "ArrowDown" },
+		);
 		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
+	});
+
+	it("opens the inline editor after a long press without moving", () => {
+		vi.useFakeTimers();
+		try {
+			render(
+				<FavouritesList
+					items={[
+						{ id: "a", name: "Alice" },
+						{ id: "b", name: "Bob" },
+					]}
+					onRename={vi.fn()}
+					onRemove={vi.fn()}
+					onReorder={vi.fn()}
+				/>,
+			);
+			mockRowRects();
+			const row = screen.getByRole("listitem", { name: /alice/i });
+			fireEvent.pointerDown(row, {
+				pointerId: 7,
+				button: 0,
+				clientY: 24,
+				pointerType: "touch",
+			});
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			fireEvent.pointerUp(row, {
+				pointerId: 7,
+				button: 0,
+				clientY: 24,
+				pointerType: "touch",
+			});
+			expect(
+				screen.getByRole("textbox", { name: /rename alice/i }),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: /remove alice/i }),
+			).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("autosaves the new order when a held row is dropped", async () => {
+		vi.useFakeTimers();
+		try {
+			const onReorder = vi.fn().mockResolvedValue(true);
+			render(
+				<FavouritesList
+					items={[
+						{ id: "a", name: "Alice" },
+						{ id: "b", name: "Bob" },
+					]}
+					onRename={vi.fn()}
+					onRemove={vi.fn()}
+					onReorder={onReorder}
+				/>,
+			);
+			mockRowRects();
+			const row = screen.getByRole("listitem", { name: /alice/i });
+			fireEvent.pointerDown(row, {
+				pointerId: 7,
+				button: 0,
+				clientY: 24,
+				pointerType: "touch",
+			});
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			fireEvent.pointerMove(row, {
+				pointerId: 7,
+				clientY: 72,
+				pointerType: "touch",
+			});
+			fireEvent.pointerUp(row, {
+				pointerId: 7,
+				clientY: 72,
+				pointerType: "touch",
+			});
+			expect(onReorder).toHaveBeenCalledWith(["b", "a"]);
+			await act(async () => {
+				await Promise.resolve();
+			});
+			expect(
+				screen.queryByRole("button", { name: /^save/i }),
+			).not.toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("lets desktop drag a row without waiting for a hold", async () => {
+		const onReorder = vi.fn().mockResolvedValue(true);
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={onReorder}
+			/>,
+		);
+		mockRowRects();
+		const row = screen.getByRole("listitem", { name: /alice/i });
+		fireEvent.pointerDown(row, {
+			pointerId: 7,
+			button: 0,
+			clientY: 24,
+			pointerType: "mouse",
+		});
+		fireEvent.pointerMove(row, {
+			pointerId: 7,
+			clientY: 72,
+			pointerType: "mouse",
+		});
+		fireEvent.pointerUp(row, {
+			pointerId: 7,
+			clientY: 72,
+			pointerType: "mouse",
+		});
+		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
+	});
+
+	it("opens a focused row in edit mode when a chip was held", async () => {
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				focusId="b"
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={vi.fn()}
+			/>,
+		);
+		expect(
+			await screen.findByRole("textbox", { name: /rename bob/i }),
+		).toBeInTheDocument();
 	});
 
 	it("does not persist an order the backend rejects", async () => {
@@ -1129,17 +1329,16 @@ describe("FavouritesList", () => {
 				onReorder={onReorder}
 			/>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /^reorder$/i }));
 		fireEvent.keyDown(
-			screen.getByRole("button", { name: /reorder alice/i }),
+			screen.getByRole("listitem", { name: /alice/i }),
 			{ key: "ArrowDown" },
 		);
 		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
 		// The visual order snaps back to the props when persistence fails.
 		await waitFor(() =>
 			expect(
-				screen.getAllByRole("button", { name: /^Reorder / })[0],
-			).toHaveAccessibleName("Reorder Alice"),
+				screen.getAllByRole("listitem")[0],
+			).toHaveAccessibleName(/alice/i),
 		);
 	});
 });
