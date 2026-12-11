@@ -116,22 +116,41 @@ describe("isQuickEntryInFlight", () => {
 });
 
 describe("guided run lifecycle", () => {
-	it("keeps the receipt marker when returning to the app ends the run", () => {
+	it("waits before calling a silent return an unknown outcome", () => {
 		const { result } = renderHook(() => useQuickEntry());
 		startRun(result);
-		// Manual confirm is the default: the service hands the final "1 = Yes"
-		// prompt over and disarms, so no "complete" event ever follows.
 		emitState("awaiting-confirm");
 		expect(peekPendingGuidedPayment()).not.toBeNull();
 
 		resume();
+		// The old 2.5 s fallback fired while the dialog could still be open.
 		act(() => {
 			vi.advanceTimersByTime(2500);
 		});
+		expect(result.current.status).toBe("awaiting-confirm");
 
+		act(() => {
+			vi.advanceTimersByTime(7500);
+		});
 		expect(result.current.status).toBe("interrupted");
 		expect(result.current.code).toBe("outcome-unknown");
-		// The receipt SMS lands after the resume timer fired; it still counts.
+		// The receipt SMS can still land after the fallback; it still counts.
+		expect(peekPendingGuidedPayment()).not.toBeNull();
+	});
+
+	it("lets a terminal success cancel the wait", () => {
+		const { result } = renderHook(() => useQuickEntry());
+		startRun(result);
+		emitState("awaiting-confirm");
+		resume();
+
+		emitState("complete");
+		act(() => {
+			vi.advanceTimersByTime(10_000);
+		});
+
+		expect(result.current.status).toBe("complete");
+		expect(result.current.code).toBeNull();
 		expect(peekPendingGuidedPayment()).not.toBeNull();
 	});
 
@@ -232,7 +251,7 @@ describe("guided run lifecycle", () => {
 		emitState("awaiting-confirm");
 		resume();
 		act(() => {
-			vi.advanceTimersByTime(2500);
+			vi.advanceTimersByTime(10_000);
 		});
 		expect(result.current.status).toBe("interrupted");
 
@@ -260,7 +279,7 @@ describe("guided run lifecycle", () => {
 		expect(marker).not.toBeNull();
 
 		act(() => {
-			vi.advanceTimersByTime(2500);
+			vi.advanceTimersByTime(10_000);
 		});
 
 		expect(result.current.status).toBe("starting");

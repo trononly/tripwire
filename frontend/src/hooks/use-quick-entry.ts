@@ -15,6 +15,14 @@ import {
 	markPendingGuidedPayment,
 } from "@/lib/pending-payment";
 
+/**
+ * After returning to the app, wait this long for the service to read the
+ * final USSD line before calling the outcome unknown. A completed payment
+ * arrives as "complete" and cancels this timer; a cancel has no terminal
+ * line, so this is also when its banner appears.
+ */
+const RESUME_GRACE_MS = 10_000;
+
 export type QuickEntryStatus =
   | "idle"
   | "starting"
@@ -66,11 +74,10 @@ export function useQuickEntry() {
 
   useEffect(() => cleanup, [cleanup]);
 
-  // Returning to the app means the USSD dialog closed: the user either paid
-  // or cancelled, and Android exposes no cancel signal (see the USSD bridge
-  // note). The real foreground signal is the native resume hook above, not
-  // DOM visibility, which this WebView does not deliver. Give queued events
-  // a moment, then release the run so Pay now is usable again.
+  // Returning to the app usually means the USSD dialog closed. Give the
+  // service its ten-second grace to read the final line before calling the
+  // outcome unknown: a success arrives as "complete" and cancels this timer,
+  // while a cancel has no terminal line and shows the banner at the end.
   useEffect(() => {
     const onForeground = () => {
       if (document.visibilityState !== "visible") return;
@@ -89,9 +96,9 @@ export function useQuickEntry() {
         setReason("automation did not report completion");
         // The pending marker deliberately survives: this run may have been a
         // completed payment whose receipt SMS has not arrived yet. Only a
-        // dial that never placed clears it; otherwise the ten-minute window
-        // in pending-payment.ts retires it.
-      }, 2500);
+        // confirmed failure or a dial that never placed clears it; otherwise
+        // the ten-minute window in pending-payment.ts retires it.
+      }, RESUME_GRACE_MS);
     };
     window.addEventListener("mpesa:foreground", onForeground);
     document.addEventListener("visibilitychange", onForeground);
