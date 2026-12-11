@@ -118,6 +118,11 @@ import {
 	setPrivacyMode,
 	togglePrivacyMode,
 } from "@/lib/privacy-mode";
+import {
+	ONBOARDING_PREFIX,
+	clearAllExceptOnboarding,
+	removeAppStorage,
+} from "@/lib/app-reset";
 import { dayEndMs, dayStartMs, filterSmsResults } from "@/lib/sms-filter";
 import {
 	budgetPercent,
@@ -147,6 +152,10 @@ vi.stubGlobal("localStorage", {
 		store.delete(k);
 	},
 	clear: () => store.clear(),
+	get length() {
+		return store.size;
+	},
+	key: (i: number) => Array.from(store.keys())[i] ?? null,
 });
 
 beforeEach(() => {
@@ -1738,6 +1747,40 @@ describe("privacy mode", () => {
 		expect(getPrivacyModeEnabled()).toBe(true);
 		togglePrivacyMode();
 		expect(getPrivacyModeEnabled()).toBe(false);
+	});
+});
+
+describe("app reset", () => {
+	it("keeps onboarding progress but clears app settings", () => {
+		localStorage.setItem(`${ONBOARDING_PREFIX}done`, "1");
+		localStorage.setItem(`${ONBOARDING_PREFIX}seen`, "[]");
+		localStorage.setItem(PRIVACY_MODE_KEY, "1");
+		localStorage.setItem("theme", "dark");
+		localStorage.setItem("unrelated", "keep");
+
+		removeAppStorage();
+
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}done`)).toBe("1");
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}seen`)).toBe("[]");
+		expect(localStorage.getItem(PRIVACY_MODE_KEY)).toBeNull();
+		expect(localStorage.getItem("theme")).toBeNull();
+		expect(localStorage.getItem("unrelated")).toBe("keep");
+	});
+
+	it("debug reset wipes everything except onboarding", () => {
+		localStorage.setItem(`${ONBOARDING_PREFIX}done`, "1");
+		localStorage.setItem(`${ONBOARDING_PREFIX}seen`, "[]");
+		localStorage.setItem(PRIVACY_MODE_KEY, "1");
+		localStorage.setItem("theme", "dark");
+		localStorage.setItem("unrelated", "gone");
+
+		clearAllExceptOnboarding();
+
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}done`)).toBe("1");
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}seen`)).toBe("[]");
+		expect(localStorage.getItem(PRIVACY_MODE_KEY)).toBeNull();
+		expect(localStorage.getItem("theme")).toBeNull();
+		expect(localStorage.getItem("unrelated")).toBeNull();
 	});
 });
 

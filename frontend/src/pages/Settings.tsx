@@ -11,6 +11,8 @@ import {
   useReduceMotionEnabled,
 } from "@/lib/motion-settings";
 import { setPrivacyMode, usePrivacyMode } from "@/lib/privacy-mode";
+import { authenticateWithBiometrics } from "@/lib/biometric";
+import { removeAppStorage } from "@/lib/app-reset";
 import { SMS_AUTO_PAUSED_KEY } from "@/lib/sms-state";
 import {
   setAutoConfirmEnabled,
@@ -157,11 +159,36 @@ function MotionRows() {
 /** Privacy Mode: blurs every balance figure behind a tap-to-reveal veil. */
 function PrivacyRow() {
   const on = usePrivacyMode();
+  const [checking, setChecking] = useState(false);
+
+  async function change(next: boolean) {
+    if (next) {
+      setPrivacyMode(true);
+      return;
+    }
+    // Turning the veil off is the one action that should prove it is the
+    // owner holding the phone. Desktop has no prompt; Android asks for the
+    // biometric or device credential and only then reveals the figures.
+    if (!isAndroidBridge() || !window.wails?.authenticate) {
+      setPrivacyMode(false);
+      return;
+    }
+    setChecking(true);
+    const ok = await authenticateWithBiometrics("Turn off Privacy mode");
+    setChecking(false);
+    if (!ok) {
+      toast.error("Authentication failed. Privacy mode stays on.");
+      return;
+    }
+    setPrivacyMode(false);
+  }
+
   return (
     <SettingRow label="Privacy mode" sub="Blurs balances until you tap them.">
       <Switch
         checked={on}
-        onCheckedChange={(next) => setPrivacyMode(next)}
+        onCheckedChange={(next) => void change(next)}
+        disabled={checking}
         label="Privacy mode"
       />
     </SettingRow>
@@ -580,14 +607,9 @@ function ResetSetting() {
       // launch drain would merge them into the fresh store on reload.
       drainPendingSms();
       try {
-        const keys: string[] = [];
-        for (let i = 0; i < localStorage.length; i += 1) {
-          const key = localStorage.key(i);
-          if (key && (key.startsWith("mpesa-analyzer.") || key === "theme")) {
-            keys.push(key);
-          }
-        }
-        keys.forEach((key) => localStorage.removeItem(key));
+        // Keep the onboarding progress: a data reset should not replay the
+        // tour. Settings → Restart onboarding session is the explicit replay.
+        removeAppStorage();
         // Android does not let an app revoke its own runtime permissions.
         // The reset still gives an empty app: automatic full-inbox reads
         // stay paused until the user taps Import SMS, so the phone's old

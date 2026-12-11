@@ -10,8 +10,10 @@ import { ScrollToTop } from "@/components/scroll-to-top";
 import { BackToPrimaryTabs, PageFallback } from "@/components/router-helpers";
 import { AppHeader } from "@/components/app-header";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Events } from "@wailsio/runtime";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
+import { setPrivacyMode } from "@/lib/privacy-mode";
 
 import type * as analysis from "../bindings/mpesa-analyzer/internal/analysis/models";
 import type * as store from "../bindings/mpesa-analyzer/internal/store/models";
@@ -136,6 +138,15 @@ function App() {
     const timer = window.setTimeout(hideSplash, 3000);
     return () => window.clearTimeout(timer);
   }, [booting]);
+
+  // A successful phone biometric/credential check is the user saying "it's
+  // me": Privacy Mode should not keep hiding the figures after that.
+  useEffect(() => {
+    return Events.On("common:biometric", (ev) => {
+      const data = ev.data as { ok?: boolean } | null;
+      if (data?.ok) setPrivacyMode(false);
+    });
+  }, []);
 
   // SMS records are one-per-SIM: the switcher lists them and the active one
   // feeds SMS mode. Newest import first, same order as History. The phone's

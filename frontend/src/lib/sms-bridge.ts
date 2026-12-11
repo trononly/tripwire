@@ -22,6 +22,7 @@ interface WailsAndroidBridge {
 	startUssdQuickEntry?(scriptJson: string, simKey?: string): void;
 	scheduleReminders?(json: string): void;
 	requestNotificationPermission?(): void;
+	authenticate?(reason: string): void;
 	drainPendingSms?(): string;
 	hasSmsReceivePermission?(): boolean;
 	// In-app updates (WailsBridge.java update section). All optional so
