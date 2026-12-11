@@ -11,6 +11,7 @@ import {
   useReduceMotionEnabled,
 } from "@/lib/motion-settings";
 import { setPrivacyMode, usePrivacyMode } from "@/lib/privacy-mode";
+import { setAppLock, useAppLock } from "@/lib/app-lock";
 import { authenticateWithBiometrics } from "@/lib/biometric";
 import { removeAppStorage } from "@/lib/app-reset";
 import { SMS_AUTO_PAUSED_KEY } from "@/lib/sms-state";
@@ -196,6 +197,55 @@ function PrivacyRow() {
 }
 
 /**
+ * Android only: the whole app asks for the owner's fingerprint or device
+ * credential before showing the ledger. Both directions ask for the prompt -
+ * turning the lock off is exactly the move someone else holding the phone
+ * would make. A phone with nothing enrolled cannot turn it on.
+ */
+function AppLockRow() {
+  const on = useAppLock();
+  const [checking, setChecking] = useState(false);
+
+  async function change(next: boolean) {
+    if (checking) return;
+    setChecking(true);
+    const result = await setAppLock(next);
+    setChecking(false);
+    if (!result.ok) {
+      if (result.unavailable) {
+        toast.error(
+          "Set up a fingerprint or screen lock on this phone first.",
+        );
+      } else if (next) {
+        toast.error("Authentication failed. App lock stays off.");
+      } else {
+        toast.error("Authentication failed. App lock stays on.");
+      }
+      return;
+    }
+    toast.success(
+      next
+        ? "App lock is on. Tripwire asks for your fingerprint when it opens."
+        : "App lock is off.",
+    );
+  }
+
+  return (
+    <SettingRow
+      label="App lock"
+      sub="Requires your fingerprint or screen lock when Tripwire opens."
+    >
+      <Switch
+        checked={on}
+        onCheckedChange={(next) => void change(next)}
+        disabled={checking}
+        label="App lock"
+      />
+    </SettingRow>
+  );
+}
+
+/**
  * Debug: fire each system-settings jump and show what the device reports.
  * Both settings can only change while the app is in the background, so the
  * rows re-read on return.
@@ -353,6 +403,7 @@ export default function Settings({
           </SettingRow>
           <MotionRows />
           <PrivacyRow />
+          {isAndroid && <AppLockRow />}
         </CardContent>
       </Card>
 

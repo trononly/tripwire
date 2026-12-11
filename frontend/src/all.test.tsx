@@ -119,6 +119,14 @@ import {
 	togglePrivacyMode,
 } from "@/lib/privacy-mode";
 import {
+	APP_LOCK_GRACE_MS,
+	APP_LOCK_KEY,
+	createLockController,
+	getAppLockEnabled,
+	setAppLock,
+	setAppLockEnabled,
+} from "@/lib/app-lock";
+import {
 	ONBOARDING_PREFIX,
 	clearAllExceptOnboarding,
 	removeAppStorage,
@@ -1747,6 +1755,106 @@ describe("privacy mode", () => {
 		expect(getPrivacyModeEnabled()).toBe(true);
 		togglePrivacyMode();
 		expect(getPrivacyModeEnabled()).toBe(false);
+	});
+});
+
+describe("app lock", () => {
+	it("defaults off and round-trips through localStorage", () => {
+		expect(getAppLockEnabled()).toBe(false);
+		setAppLockEnabled(true);
+		expect(getAppLockEnabled()).toBe(true);
+		expect(store.get(APP_LOCK_KEY)).toBe("1");
+		setAppLockEnabled(false);
+		expect(getAppLockEnabled()).toBe(false);
+		expect(store.get(APP_LOCK_KEY)).toBe("0");
+	});
+
+	it("locks on launch only when the setting is on", () => {
+		const locked = createLockController({ enabled: () => true });
+		const open = createLockController({ enabled: () => false });
+		expect(locked.isLocked()).toBe(true);
+		expect(open.isLocked()).toBe(false);
+	});
+
+	it("stays locked until the owner authenticates", async () => {
+		const deny = createLockController({
+			enabled: () => true,
+			authenticate: async () => false,
+		});
+		expect(await deny.unlock()).toBe(false);
+		expect(deny.isLocked()).toBe(true);
+
+		const allow = createLockController({
+			enabled: () => true,
+			authenticate: async () => true,
+		});
+		expect(await allow.unlock()).toBe(true);
+		expect(allow.isLocked()).toBe(false);
+	});
+
+	it("re-locks only after more than the 30s grace period", async () => {
+		const lock = createLockController({
+			enabled: () => true,
+			authenticate: async () => true,
+		});
+		await lock.unlock();
+
+		lock.recordHidden(1_000);
+		expect(lock.recordVisible(1_000 + APP_LOCK_GRACE_MS)).toBe(false);
+		expect(lock.isLocked()).toBe(false);
+
+		lock.recordHidden(40_000);
+		expect(lock.recordVisible(40_000 + APP_LOCK_GRACE_MS + 1)).toBe(true);
+		expect(lock.isLocked()).toBe(true);
+	});
+
+	it("does not lock on resume when the setting is off", () => {
+		const lock = createLockController({ enabled: () => false });
+		lock.recordHidden(1_000);
+		expect(lock.recordVisible(1_000 + APP_LOCK_GRACE_MS + 1)).toBe(false);
+		expect(lock.isLocked()).toBe(false);
+	});
+
+	it("ignores a pause event delivered after the resume", () => {
+		const lock = createLockController({ enabled: () => true });
+		lock.recordVisible(10_000);
+		// The queued native pause from before the resume must not arm the
+		// next one.
+		lock.recordHidden(9_000);
+		expect(lock.recordVisible(11_000)).toBe(false);
+		expect(lock.isLocked()).toBe(true); // still the launch lock
+	});
+
+	it("needs authentication to turn the lock on or off", async () => {
+		setAppLockEnabled(false);
+
+		const unavailable = await setAppLock(true, async () => ({
+			ok: false,
+			error: "no biometrics or device credential enrolled",
+		}));
+		expect(unavailable.ok).toBe(false);
+		expect(unavailable.unavailable).toBe(true);
+		expect(getAppLockEnabled()).toBe(false);
+
+		const cancelled = await setAppLock(true, async () => ({
+			ok: false,
+			error: "Canceled",
+		}));
+		expect(cancelled.ok).toBe(false);
+		expect(cancelled.unavailable).toBe(false);
+		expect(getAppLockEnabled()).toBe(false);
+
+		expect((await setAppLock(true, async () => ({ ok: true }))).ok).toBe(true);
+		expect(getAppLockEnabled()).toBe(true);
+
+		// Turning it off is just as protected.
+		expect((await setAppLock(false, async () => ({ ok: false }))).ok).toBe(
+			false,
+		);
+		expect(getAppLockEnabled()).toBe(true);
+
+		expect((await setAppLock(false, async () => ({ ok: true }))).ok).toBe(true);
+		expect(getAppLockEnabled()).toBe(false);
 	});
 });
 

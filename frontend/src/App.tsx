@@ -26,6 +26,7 @@ import { RestrictedSettingsGuide } from "@/components/restricted-settings-guide"
 import { MobileNav } from "@/components/mobile-nav";
 import { DevCommands } from "@/components/dev-commands";
 import { OnboardingTour } from "@/components/onboarding-tour";
+import { AppLock } from "@/components/app-lock";
 import { useOnboardingState, getDemoId, setDemoId, clearDemoId } from "@/lib/onboarding-state";
 import { SeedDemoStatement } from "../bindings/mpesa-analyzer/parseservice";
 import { demoTransactions } from "@/lib/demo-statement";
@@ -361,6 +362,10 @@ function App() {
           onOpenChange={sms.setGuideOpen}
           onRetry={sms.startSmsImport}
         />
+
+        {/* Last in the tree and fixed: the lock covers the router, dialogs,
+            the tour and the nav, so no in-app path can walk around it. */}
+        <AppLock />
       </HashRouter>
     </ThemeProvider>
   );
