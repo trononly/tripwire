@@ -5,13 +5,14 @@ import { cn } from "@/lib/utils";
 /**
  * A money figure behind the Privacy Mode veil. When Privacy Mode is on the
  * wrapped content is blurred in place (nothing is edited or hidden from the
- * DOM), and tapping it lifts the blur for that figure only. Off by default:
- * with Privacy Mode disabled this renders a plain passthrough.
+ * DOM), and a tap asks for the phone's biometrics before lifting the blur for
+ * that figure. The reveal re-blurs after two minutes. Off by default: with
+ * Privacy Mode disabled this renders a plain passthrough.
  */
 export function Private({
 	children,
 	className,
-	label = "Tap to reveal",
+	label = "Unlock to reveal",
 }: {
 	children: ReactNode;
 	className?: string;
@@ -64,11 +65,11 @@ export function Private({
 
 /**
  * Inline variant for a sentence that carries a money figure (the dashboard
- * finding). Tapping toggles the veil like a card does.
+ * finding). Unlocking it follows the same biometric + two-minute rule.
  */
 export function PrivateText({
 	children,
-	label = "Tap to reveal",
+	label = "Unlock to reveal",
 }: {
 	children: ReactNode;
 	label?: string;

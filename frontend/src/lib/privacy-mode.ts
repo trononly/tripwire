@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { vibrateIfEnabled } from "@/lib/motion-settings";
+import { authenticateWithBiometrics } from "@/lib/biometric";
 
 // Privacy Mode (formerly "Secrets Mode"): blurs every money figure behind a
 // tap-to-reveal veil so balances stay unreadable on a shared screen. The
 // setting itself persists; individual reveals are per-mount and never stored.
 export const PRIVACY_MODE_KEY = "mpesa-analyzer.privacy-mode";
 const PRIVACY_EVENT = "mpesa-analyzer.privacy-mode-changed";
+/** A revealed figure goes back behind the veil after this long. */
+const REVEAL_MS = 2 * 60 * 1000;
 
 /** Default off: the veil is opt-in, never a surprise on first launch. */
 export function getPrivacyModeEnabled(): boolean {
@@ -58,14 +61,35 @@ export function usePrivacyMode(): boolean {
 export function useReveal() {
 	const privacy = usePrivacyMode();
 	const [revealed, setRevealed] = useState(false);
+	const timer = useRef(0);
 	useEffect(() => {
-		if (!privacy) setRevealed(false);
+		if (!privacy) {
+			setRevealed(false);
+			window.clearTimeout(timer.current);
+			timer.current = 0;
+		}
 	}, [privacy]);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
 	const blurred = privacy && !revealed;
-	const toggle = useCallback(() => {
+	const toggle = useCallback(async () => {
 		if (!privacy) return;
+		// Tapping again puts the figure back immediately.
+		if (revealed) {
+			window.clearTimeout(timer.current);
+			timer.current = 0;
+			setRevealed(false);
+			return;
+		}
+		// A reveal is an unlock: prove it is the owner before showing money.
+		const ok = await authenticateWithBiometrics("Reveal this balance");
+		if (!ok) return;
 		vibrateIfEnabled(8);
-		setRevealed((open) => !open);
-	}, [privacy]);
+		setRevealed(true);
+		window.clearTimeout(timer.current);
+		timer.current = window.setTimeout(() => {
+			timer.current = 0;
+			setRevealed(false);
+		}, REVEAL_MS);
+	}, [privacy, revealed]);
 	return { blurred, toggle, reveal: toggle, revealed, enabled: privacy };
 }
