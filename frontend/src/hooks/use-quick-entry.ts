@@ -15,14 +15,6 @@ import {
 	markPendingGuidedPayment,
 } from "@/lib/pending-payment";
 
-/**
- * After returning to the app, wait this long for the service to read the
- * final USSD line before calling the outcome unknown. A completed payment
- * arrives as "complete" and cancels this timer; a cancel has no terminal
- * line, so this is also when its banner appears.
- */
-const RESUME_GRACE_MS = 10_000;
-
 export type QuickEntryStatus =
   | "idle"
   | "starting"
@@ -31,7 +23,8 @@ export type QuickEntryStatus =
   | "awaiting-confirm"
   | "complete"
   | "aborted"
-  | "interrupted";
+  | "interrupted"
+  | "waiting";
 
 /**
  * Runs one guided USSD session: subscribes to the service's progress events,
@@ -48,10 +41,6 @@ export function useQuickEntry() {
   const offRef = useRef<(() => void) | null>(null);
   const startOffRef = useRef<(() => void) | null>(null);
   const floorRef = useRef(0);
-  // The resume timer lives in a ref, not in the effect closure: a run must be
-  // able to cancel it, and a timer armed for one run must never survive into
-  // the next one.
-  const resumeRef = useRef(0);
   // Identifies the run every timer and listener belongs to. start() bumps it,
   // so a late callback from a finished run can recognise it is stale.
   const runRef = useRef(0);
@@ -64,8 +53,6 @@ export function useQuickEntry() {
   const cleanup = useCallback(() => {
     window.clearTimeout(floorRef.current);
     floorRef.current = 0;
-    window.clearTimeout(resumeRef.current);
-    resumeRef.current = 0;
     offRef.current?.();
     offRef.current = null;
     startOffRef.current?.();
@@ -73,44 +60,6 @@ export function useQuickEntry() {
   }, []);
 
   useEffect(() => cleanup, [cleanup]);
-
-  // Returning to the app usually means the USSD dialog closed. Give the
-  // service its ten-second grace to read the final line before calling the
-  // outcome unknown: a success arrives as "complete" and cancels this timer,
-  // while a cancel has no terminal line and shows the banner at the end.
-  useEffect(() => {
-    const onForeground = () => {
-      if (document.visibilityState !== "visible") return;
-      if (!isQuickEntryInFlight(statusRef.current)) return;
-      window.clearTimeout(resumeRef.current);
-      const run = runRef.current;
-      resumeRef.current = window.setTimeout(() => {
-        // A timer only ever resolves the run it was armed for. If that run
-        // finished in the meantime, the next payment already owns this hook.
-        if (runRef.current !== run) return;
-        if (!isQuickEntryInFlight(statusRef.current)) return;
-        activeRef.current = false;
-        cleanup();
-        setStatus("interrupted");
-        setCode("outcome-unknown");
-        setReason("automation did not report completion");
-        // The pending marker deliberately survives: this run may have been a
-        // completed payment whose receipt SMS has not arrived yet. Only a
-        // confirmed failure or a dial that never placed clears it; otherwise
-        // the ten-minute window in pending-payment.ts retires it.
-      }, RESUME_GRACE_MS);
-    };
-    window.addEventListener("mpesa:foreground", onForeground);
-    document.addEventListener("visibilitychange", onForeground);
-    window.addEventListener("focus", onForeground);
-    return () => {
-      window.clearTimeout(resumeRef.current);
-      resumeRef.current = 0;
-      window.removeEventListener("mpesa:foreground", onForeground);
-      document.removeEventListener("visibilitychange", onForeground);
-      window.removeEventListener("focus", onForeground);
-    };
-  }, [cleanup]);
 
   const dismiss = useCallback(() => {
     activeRef.current = false;
@@ -181,6 +130,27 @@ export function useQuickEntry() {
             break;
           case "aborted": {
             const abortCode = data.code ?? null;
+            // The accessibility service lost the screen, not the payment, or
+            // the dialog closed after the PIN and the SMS is still coming.
+            // The user may still complete it, so do not claim an outcome or
+            // clear the receipt marker. Release the buttons quietly and let
+            // the SMS receipt (or the next run) settle it.
+            if (
+              abortCode === "accessibility-disconnected" ||
+              abortCode === "accessibility-reconnected" ||
+              abortCode === "receipt-pending"
+            ) {
+              activeRef.current = false;
+              cleanup();
+              setStatus("waiting");
+              setCode(null);
+              setReason(
+                abortCode === "receipt-pending"
+                  ? "waiting for the M-Pesa receipt"
+                  : "automation lost the screen",
+              );
+              break;
+            }
             const interrupted = isInterruptionCode(abortCode);
             activeRef.current = false;
             setStatus(interrupted ? "interrupted" : "aborted");

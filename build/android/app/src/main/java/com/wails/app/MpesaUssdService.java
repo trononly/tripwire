@@ -118,6 +118,8 @@ public class MpesaUssdService extends AccessibilityService {
      * event-count-based) so polling cannot trigger a premature re-send.
      */
     private static final long RETRY_AFTER_MS = 4000;
+    /** How long the USSD window may be gone before it counts as closed. */
+    private static final long DIALOG_GONE_GRACE_MS = 2000;
 
     private static final Object LOCK = new Object();
     private static volatile UssdSession armed = null;
@@ -144,6 +146,10 @@ public class MpesaUssdService extends AccessibilityService {
     private boolean pinAnnounced = false;
     /** The final "1 = Yes" prompt has already been handed to the user. */
     private boolean confirmAnnounced = false;
+    /** The session has been seen inside a phone/USSD window at least once. */
+    private boolean sawPhoneDialog = false;
+    /** When the phone window first went missing; 0 while it is visible. */
+    private long dialogGoneAt = 0;
 
     private final Handler pollHandler = new Handler(Looper.getMainLooper());
     private boolean polling = false;
@@ -390,9 +396,12 @@ public class MpesaUssdService extends AccessibilityService {
             lastActionAt = 0;
             pinAnnounced = false;
             confirmAnnounced = false;
+            sawPhoneDialog = false;
+            dialogGoneAt = 0;
         }
         AccessibilityNodeInfo root = findPhoneRoot();
         if (root == null) {
+            noteDialogGone(session);
             if (DEBUG) Log.d(TAG, "no phone window in " + describeWindows());
             return;
         }
@@ -401,9 +410,12 @@ public class MpesaUssdService extends AccessibilityService {
             String pkg = pkgSeq != null ? pkgSeq.toString() : "";
             // Never touch our own UI (or anything that is not the phone app).
             if (pkg.equals(getPackageName()) || !isPhonePackage(pkg)) {
+                noteDialogGone(session);
                 if (DEBUG) Log.d(TAG, "ignoring package=" + pkg);
                 return;
             }
+            sawPhoneDialog = true;
+            dialogGoneAt = 0;
 
             String prompt = collectText(root, new StringBuilder(), 0);
             if (prompt.isEmpty()) {
@@ -528,6 +540,38 @@ public class MpesaUssdService extends AccessibilityService {
         } finally {
             root.recycle();
         }
+    }
+
+    /**
+     * The phone window disappeared after we had been inside it. Give a late
+     * success screen a moment to appear; if none does, the user closed the
+     * dialog (a cancel), which is the one case that deserves the unknown
+     * banner. Do not clear the receipt marker: a success screen may have been
+     * missed and the SMS can still arrive.
+     */
+    private void noteDialogGone(UssdSession session) {
+        if (!sawPhoneDialog) return;
+        long now = System.currentTimeMillis();
+        if (dialogGoneAt == 0) {
+            dialogGoneAt = now;
+            return;
+        }
+        if (now - dialogGoneAt < DIALOG_GONE_GRACE_MS) return;
+        disarm();
+        // Reaching the PIN (or the final confirmation) means the payment
+        // may still be completing. A close from here is not a cancel: wait
+        // for the SMS receipt instead of claiming the outcome is unknown.
+        if (pinAnnounced || confirmAnnounced) {
+            emit("aborted", session,
+                    "the M-Pesa result is still pending",
+                    "receipt-pending");
+            Log.i(TAG, "USSD dialog closed after the PIN; waiting for the SMS");
+            return;
+        }
+        emit("aborted", session,
+                "the M-Pesa dialog closed before a result was shown",
+                "outcome-unknown");
+        Log.i(TAG, "USSD dialog closed without a result");
     }
 
     /**

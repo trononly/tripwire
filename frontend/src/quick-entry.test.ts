@@ -86,12 +86,6 @@ function emitState(state: string, extra: Record<string, unknown> = {}) {
 	});
 }
 
-function resume() {
-	act(() => {
-		window.dispatchEvent(new Event("mpesa:foreground"));
-	});
-}
-
 beforeEach(() => {
 	store.clear();
 	wailsEvents.reset();
@@ -112,46 +106,62 @@ describe("isQuickEntryInFlight", () => {
 		expect(isQuickEntryInFlight("complete")).toBe(false);
 		expect(isQuickEntryInFlight("aborted")).toBe(false);
 		expect(isQuickEntryInFlight("interrupted")).toBe(false);
+		expect(isQuickEntryInFlight("waiting")).toBe(false);
 	});
 });
 
 describe("guided run lifecycle", () => {
-	it("waits before calling a silent return an unknown outcome", () => {
+	it("keeps the marker when the dialog closes without a result", () => {
 		const { result } = renderHook(() => useQuickEntry());
 		startRun(result);
 		emitState("awaiting-confirm");
-		expect(peekPendingGuidedPayment()).not.toBeNull();
 
-		resume();
-		// The old 2.5 s fallback fired while the dialog could still be open.
-		act(() => {
-			vi.advanceTimersByTime(2500);
+		emitState("aborted", {
+			code: "outcome-unknown",
+			reason: "the M-Pesa dialog closed before a result was shown",
 		});
-		expect(result.current.status).toBe("awaiting-confirm");
 
-		act(() => {
-			vi.advanceTimersByTime(7500);
-		});
-		expect(result.current.status).toBe("interrupted");
+		expect(result.current.status).toBe("aborted");
 		expect(result.current.code).toBe("outcome-unknown");
-		// The receipt SMS can still land after the fallback; it still counts.
 		expect(peekPendingGuidedPayment()).not.toBeNull();
 	});
 
-	it("lets a terminal success cancel the wait", () => {
+	it("waits for the receipt when the dialog closes after the PIN", () => {
 		const { result } = renderHook(() => useQuickEntry());
 		startRun(result);
-		emitState("awaiting-confirm");
-		resume();
+		emitState("awaiting-pin");
 
-		emitState("complete");
-		act(() => {
-			vi.advanceTimersByTime(10_000);
+		emitState("aborted", {
+			code: "receipt-pending",
+			reason: "the M-Pesa result is still pending",
 		});
 
-		expect(result.current.status).toBe("complete");
+		expect(result.current.status).toBe("waiting");
 		expect(result.current.code).toBeNull();
 		expect(peekPendingGuidedPayment()).not.toBeNull();
+	});
+
+	it("does not claim an outcome when the accessibility service reconnects", () => {
+		const { result } = renderHook(() => useQuickEntry());
+		startRun(result);
+
+		emitState("aborted", {
+			code: "accessibility-disconnected",
+			reason: "accessibility disconnected",
+		});
+		expect(result.current.status).toBe("waiting");
+		expect(result.current.code).toBeNull();
+		expect(peekPendingGuidedPayment()).not.toBeNull();
+
+		emitState("aborted", {
+			code: "accessibility-reconnected",
+			reason: "accessibility reconnected",
+		});
+		expect(result.current.status).toBe("waiting");
+		expect(peekPendingGuidedPayment()).not.toBeNull();
+
+		startRun(result);
+		expect(result.current.status).toBe("step");
 	});
 
 	it("keeps the marker when a run times out with no result", () => {
@@ -249,11 +259,11 @@ describe("guided run lifecycle", () => {
 		const { result } = renderHook(() => useQuickEntry());
 		startRun(result);
 		emitState("awaiting-confirm");
-		resume();
-		act(() => {
-			vi.advanceTimersByTime(10_000);
+		emitState("aborted", {
+			code: "outcome-unknown",
+			reason: "the M-Pesa dialog closed before a result was shown",
 		});
-		expect(result.current.status).toBe("interrupted");
+		expect(result.current.status).toBe("aborted");
 
 		act(() => result.current.dismiss());
 		expect(result.current.status).toBe("idle");
@@ -262,28 +272,5 @@ describe("guided run lifecycle", () => {
 		emitState("aborted", { code: "timeout", reason: "timeout" });
 		expect(result.current.status).toBe("idle");
 		expect(peekPendingGuidedPayment()).not.toBeNull();
-	});
-
-	it("never lets a finished run's timer resolve the next run", () => {
-		const { result } = renderHook(() => useQuickEntry());
-		startRun(result);
-		emitState("awaiting-confirm");
-
-		// The resume timer is armed for this run...
-		resume();
-		// ...the run then reports completion while it is still counting...
-		emitState("complete");
-		// ...and the user starts the next payment straight away.
-		act(() => result.current.start(script()));
-		const marker = peekPendingGuidedPayment();
-		expect(marker).not.toBeNull();
-
-		act(() => {
-			vi.advanceTimersByTime(10_000);
-		});
-
-		expect(result.current.status).toBe("starting");
-		expect(result.current.code).toBeNull();
-		expect(peekPendingGuidedPayment()).toEqual(marker);
 	});
 });

@@ -438,6 +438,13 @@ function TourRun({
     onFinish(steps.slice(0, index + 1));
   }, [index, onFinish, steps]);
 
+  // Skip ends the tour for good: every step counts as seen, not only the
+  // ones that happened to be shown before the user tapped Skip.
+  const skip = useCallback(() => {
+    askedNotification.current = false;
+    onFinish(steps);
+  }, [onFinish, steps]);
+
   const advance = useCallback(() => {
     setRect(null);
     if (last) finish();
@@ -725,7 +732,7 @@ function TourRun({
           <Button
             variant="ghost"
             size="sm"
-            onClick={finish}
+            onClick={skip}
             className="absolute top-2 right-2 h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
             Skip
