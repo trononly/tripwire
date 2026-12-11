@@ -32,6 +32,7 @@ import { SeedDemoStatement } from "../bindings/mpesa-analyzer/parseservice";
 import { demoTransactions } from "@/lib/demo-statement";
 import { useStatements } from "@/hooks/use-statements";
 import { useSmsEngine } from "@/hooks/use-sms-engine";
+import { useCategoryTransactions } from "@/hooks/use-category-transactions";
 import { useSimNames } from "@/hooks/use-sim-names";
 import { useSafeAreaInsets } from "@/hooks/use-safe-area";
 import { useSystemBars } from "@/hooks/use-system-bars";
@@ -116,6 +117,13 @@ function App() {
   // for its wallet. Until then an empty list means "not loaded yet", so the
   // Dashboard shows skeletons rather than claiming there is no data.
   const txs = mode === "sms" ? sms.smsTxs : stmts.statementTxs;
+  // Categories and monthly caps are global: in SMS mode they aggregate every
+  // SIM wallet, while the rest of the app keeps the active wallet's balance.
+  const categoryData = useCategoryTransactions({
+    mode,
+    statements: stmts.statements,
+    activeTransactions: txs,
+  });
   const [analysisResult, setAnalysisResult] =
     useState<analysis.AnalysisResult | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
@@ -306,7 +314,12 @@ function App() {
                 />
                 <Route
                   path="/categories"
-                  element={<Categories transactions={txs} />}
+                  element={
+                    <Categories
+                      transactions={categoryData.transactions}
+                      scopeLabel={categoryData.scopeLabel}
+                    />
+                  }
                 />
                 <Route
                   path="/send"

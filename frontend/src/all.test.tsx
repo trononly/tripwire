@@ -142,6 +142,8 @@ import {
 	summarizeBudgets,
 } from "@/lib/category-budgets";
 import type * as categoryModels from "../bindings/mpesa-analyzer/internal/categories/models";
+import type * as parser from "../bindings/mpesa-analyzer/internal/parser/models";
+import { mergeSmsWallets } from "@/lib/sms-wallets";
 
 // Keep every other import of the Wails runtime intact; only the browser
 // opener is a spy so external-url stays testable off-device.
@@ -1755,6 +1757,31 @@ describe("privacy mode", () => {
 		expect(getPrivacyModeEnabled()).toBe(true);
 		togglePrivacyMode();
 		expect(getPrivacyModeEnabled()).toBe(false);
+	});
+});
+
+describe("SMS wallet merge for categories", () => {
+	function tx(id: string, day: number, description = "Shop"): parser.Transaction {
+		return {
+			id,
+			date: `2026-12-${String(day).padStart(2, "0")} 12:00:00`,
+			description,
+			amount: -100,
+			balance: 0,
+			status: "",
+		} as parser.Transaction;
+	}
+
+	it("combines every SIM wallet and dedupes overlapping receipts", () => {
+		const sim0 = [tx("A", 30), tx("B", 20)];
+		const sim1 = [tx("B", 20), tx("C", 10)];
+		const merged = mergeSmsWallets([sim0, sim1]);
+		expect(merged.map((t) => t.id)).toEqual(["A", "B", "C"]);
+	});
+
+	it("drops rows without a receipt id", () => {
+		const merged = mergeSmsWallets([[tx("", 28), tx("A", 10)]]);
+		expect(merged.map((t) => t.id)).toEqual(["A"]);
 	});
 });
 

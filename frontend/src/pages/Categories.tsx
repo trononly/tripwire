@@ -43,9 +43,12 @@ import type * as store from "../../bindings/mpesa-analyzer/internal/store/models
  */
 export default function Categories({
 	transactions,
+	scopeLabel,
 }: {
-	/** The active dataset, used for each category's usage line. */
+	/** The dataset for usage and budgets (every SIM wallet in SMS mode). */
 	transactions: parser.Transaction[];
+	/** What scope those figures cover, e.g. “All SIM wallets”. */
+	scopeLabel?: string;
 }) {
 	const { categories, loading, error, reload } = useCategories();
 	const { totals } = useCustomCategoryTotals(transactions, true);
@@ -127,6 +130,7 @@ export default function Categories({
 				<BudgetSummaryCard
 					summary={budgetSummary}
 					month={budgetReport.month}
+					scopeLabel={scopeLabel}
 				/>
 			) : null}
 
