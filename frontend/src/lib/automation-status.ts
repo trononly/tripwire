@@ -144,6 +144,16 @@ export function interruptedCopy(code?: string): {
 				title: "Payment outcome unknown",
 				body: "Tripwire did not see the menu finish. Check your M-Pesa messages before attempting the payment again.",
 			};
+		case "payment-failed":
+			return {
+				title: "Payment failed",
+				body: "M-Pesa declined the request, so no money was sent. Check the message in the phone dialog before trying again.",
+			};
+		case "payment-cancelled":
+			return {
+				title: "Payment cancelled",
+				body: "The M-Pesa request was cancelled, so no money was sent.",
+			};
 		default:
 			return {
 				title: "Payment stopped",

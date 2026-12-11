@@ -161,6 +161,34 @@ describe("guided run lifecycle", () => {
 		expect(peekPendingGuidedPayment()).not.toBeNull();
 	});
 
+	it("clears the marker when the USSD says the payment failed", () => {
+		const { result } = renderHook(() => useQuickEntry());
+		startRun(result);
+
+		emitState("aborted", {
+			code: "payment-failed",
+			reason: "M-Pesa rejected the request",
+		});
+
+		expect(result.current.status).toBe("aborted");
+		expect(result.current.code).toBe("payment-failed");
+		expect(peekPendingGuidedPayment()).toBeNull();
+	});
+
+	it("clears the marker when the USSD says the request was cancelled", () => {
+		const { result } = renderHook(() => useQuickEntry());
+		startRun(result);
+
+		emitState("aborted", {
+			code: "payment-cancelled",
+			reason: "the request was cancelled",
+		});
+
+		expect(result.current.status).toBe("aborted");
+		expect(result.current.code).toBe("payment-cancelled");
+		expect(peekPendingGuidedPayment()).toBeNull();
+	});
+
 	it("keeps the marker when the service reports completion", () => {
 		const { result } = renderHook(() => useQuickEntry());
 		startRun(result);

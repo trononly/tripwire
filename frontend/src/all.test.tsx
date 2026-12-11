@@ -2109,12 +2109,20 @@ describe("automation status", () => {
 		expect(isInterruptionCode(undefined)).toBe(false);
 	});
 
-	it("uses safety copy that never claims the payment failed", () => {
+	it("uses safety copy for interrupted and confirmed outcomes", () => {
 		const copy = interruptedCopy("accessibility-disconnected");
 		expect(copy.title).toBe("Automation was interrupted");
 		expect(copy.body).toMatch(/Check your M-Pesa transaction status/);
 		expect(copy.body.toLowerCase()).not.toContain("uiautomation");
 		expect(copy.body.toLowerCase()).not.toContain("t3");
+
+		const cancelled = interruptedCopy("payment-cancelled");
+		expect(cancelled.title).toBe("Payment cancelled");
+		expect(cancelled.body).toMatch(/no money was sent/i);
+
+		const failed = interruptedCopy("payment-failed");
+		expect(failed.title).toBe("Payment failed");
+		expect(failed.body).toMatch(/no money was sent/i);
 	});
 
 	it("flags battery restrictions and adds HyperOS steps only there", () => {

@@ -69,6 +69,39 @@ public class MpesaUssdService extends AccessibilityService {
         // The phone app says this while the gateway is still replying.
         "code running", "ussd code running"
     };
+    /**
+     * Text on the final M-Pesa screen after money moved. The USSD dialog is
+     * the only immediate proof of success; the SMS receipt follows later.
+     */
+    private static final String[] SUCCESS_WORDS = {
+        "thank you for using m-pesa",
+        "thank you for using mpesa",
+        "transaction successful",
+        "transaction was successful",
+        "you have sent",
+        "has been sent",
+        "successfully sent",
+        "sent successfully",
+        "new m-pesa balance",
+        "new mpesa balance"
+    };
+    /** Text on a dialog that says the user cancelled the request. */
+    private static final String[] CANCELLED_WORDS = {
+        "request cancelled", "request canceled",
+        "transaction cancelled", "transaction canceled",
+        "you cancelled", "you canceled",
+        "cancelled by user", "canceled by user"
+    };
+    /** Text on a dialog that says the request definitely did not go through. */
+    private static final String[] FAILURE_WORDS = {
+        "insufficient", "not enough", "you do not have enough",
+        "transaction failed", "request failed", "failed. please",
+        "not successful", "unsuccessful",
+        "declined", "invalid pin", "wrong pin", "incorrect pin",
+        "invalid amount", "invalid phone", "invalid number",
+        "unable to process", "cannot be processed",
+        "exceeded", "limit reached", "try again later"
+    };
     /** Distinct unknown prompts in a row before giving up. */
     private static final int ABORT_AFTER_UNKNOWN = 4;
     /** Minimum gap between two performed actions. */
@@ -109,6 +142,8 @@ public class MpesaUssdService extends AccessibilityService {
     private int lastRetriedStep = -1;
     private long lastActionAt = 0;
     private boolean pinAnnounced = false;
+    /** The final "1 = Yes" prompt has already been handed to the user. */
+    private boolean confirmAnnounced = false;
 
     private final Handler pollHandler = new Handler(Looper.getMainLooper());
     private boolean polling = false;
@@ -354,6 +389,7 @@ public class MpesaUssdService extends AccessibilityService {
             lastRetriedStep = -1;
             lastActionAt = 0;
             pinAnnounced = false;
+            confirmAnnounced = false;
         }
         AccessibilityNodeInfo root = findPhoneRoot();
         if (root == null) {
@@ -381,13 +417,12 @@ public class MpesaUssdService extends AccessibilityService {
                 Log.d(TAG, "prompt pkg=" + pkg + " text=" + flat);
             }
 
-            // Dialog still loading (spinner / "please wait", common on weak
-            // networks): wait for the real prompt. Not an error, and not an
-            // unknown prompt - leave the streak alone.
-            if (isLoading(norm, root)) return;
-
             // PIN screen: stop. Stay armed for the post-PIN confirmation
-            // prompt, take no action, scrape nothing.
+            // prompt, take no action, scrape nothing. This must be checked
+            // before the loading words: on some routes the dialog says
+            // "Please wait to enter your MPESA PIN", which is a PIN prompt,
+            // not a spinner, and treating it as loading left the PIN
+            // unannounced until the session expired.
             if (isPinPrompt(norm, root)) {
                 if (!pinAnnounced) {
                     pinAnnounced = true;
@@ -396,6 +431,31 @@ public class MpesaUssdService extends AccessibilityService {
                 }
                 return;
             }
+
+            // A terminal line in the USSD dialog is stronger evidence than
+            // silence: the success screen proves money moved, and the failure
+            // screens prove it did not. Mark the session settled before the
+            // generic prompt matching below can count it as unknown.
+            String outcome = terminalOutcome(norm);
+            if (outcome != null) {
+                disarm();
+                if ("complete".equals(outcome)) {
+                    emit("complete", session, null);
+                    Log.i(TAG, "USSD confirmed the payment");
+                } else {
+                    String reason = "payment-cancelled".equals(outcome)
+                            ? "the request was cancelled"
+                            : "M-Pesa rejected the request";
+                    emit("aborted", session, reason, outcome);
+                    Log.i(TAG, "USSD ended the payment: " + outcome);
+                }
+                return;
+            }
+
+            // Dialog still loading (spinner / "please wait", common on weak
+            // networks): wait for the real prompt. Not an error, and not an
+            // unknown prompt - leave the streak alone.
+            if (isLoading(norm, root)) return;
 
             if (session.stepIndex >= session.steps.size()) return;
             UssdSession.Step step = session.steps.get(session.stepIndex);
@@ -425,11 +485,15 @@ public class MpesaUssdService extends AccessibilityService {
                 }
                 // The final "1 = Yes" prompt is the user's confirmation
                 // unless they explicitly opted into auto-confirm. Leave the
-                // dialog on screen and hand control back.
+                // dialog on screen and hand control back, but keep watching:
+                // after the user taps Yes, the final "Thank you..." screen is
+                // the proof the payment went through. Never tap it for them.
                 if (step.confirm && !session.confirmAfterPin) {
-                    disarm();
-                    emit("awaiting-confirm", session, null);
-                    Log.i(TAG, "confirmation left to user");
+                    if (!confirmAnnounced) {
+                        confirmAnnounced = true;
+                        emit("awaiting-confirm", session, null);
+                        Log.i(TAG, "confirmation left to user");
+                    }
                     return;
                 }
                 if (doStep(root, step.input)) {
@@ -538,6 +602,23 @@ public class MpesaUssdService extends AccessibilityService {
             if (normPrompt.contains(kw)) return true;
         }
         return false;
+    }
+
+    /**
+     * A terminal line in the USSD dialog: the success screen, a cancellation
+     * notice, or a failure notice. Null while the session is still in menus.
+     */
+    private static String terminalOutcome(String normPrompt) {
+        for (String w : SUCCESS_WORDS) {
+            if (normPrompt.contains(w)) return "complete";
+        }
+        for (String w : CANCELLED_WORDS) {
+            if (normPrompt.contains(w)) return "payment-cancelled";
+        }
+        for (String w : FAILURE_WORDS) {
+            if (normPrompt.contains(w)) return "payment-failed";
+        }
+        return null;
     }
 
     /** PIN indicators in text, or a password-style input field. */

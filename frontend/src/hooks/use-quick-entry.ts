@@ -179,9 +179,16 @@ export function useQuickEntry() {
             setStatus(interrupted ? "interrupted" : "aborted");
             setCode(abortCode);
             setReason(data.reason ?? "aborted");
-            // Losing the screen is not M-Pesa failing: an abort can land
-            // after the PIN and after money moved. Keep the marker so a late
-            // receipt still pops, and let the window retire it.
+            // A terminal USSD line is proof the request did not go through:
+            // retire the receipt marker so an unrelated spend later cannot
+            // pop it. Every other abort is still an unknown outcome; losing
+            // the screen is not M-Pesa failing.
+            if (
+              abortCode === "payment-failed" ||
+              abortCode === "payment-cancelled"
+            ) {
+              clearPendingGuidedPayment();
+            }
             cleanup();
             break;
           }
