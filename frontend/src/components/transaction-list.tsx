@@ -110,12 +110,38 @@ export function useTransactionGroups(txs: parser.Transaction[]): Group[] {
 
 // Row
 
+export function foldFeeRows(
+	txs: readonly TransactionView[],
+): Array<{ tx: TransactionView; feeCents?: number }> {
+	const sameMinute = (a: TransactionView, b: TransactionView) =>
+		a.date.slice(0, 16) === b.date.slice(0, 16);
+	const rows: Array<{ tx: TransactionView; feeCents?: number }> = [];
+	for (let i = 0; i < txs.length; i += 1) {
+		const tx = txs[i];
+		const prev = txs[i - 1];
+		const next = txs[i + 1];
+		if (tx.type === "fees") {
+			if (next && sameMinute(tx, next)) continue;
+			rows.push({ tx });
+			continue;
+		}
+		const feeCents =
+			prev && prev.type === "fees" && sameMinute(prev, tx)
+				? Math.abs(prev.amount)
+				: undefined;
+		rows.push({ tx, feeCents });
+	}
+	return rows;
+}
+
 function TxRow({
   tx,
+  feeCents,
   onSelect,
   onSetCategory,
 }: {
   tx: TransactionView;
+  feeCents?: number;
   onSelect: () => void;
   onSetCategory?: (tx: TransactionView) => void;
 }) {
@@ -185,6 +211,9 @@ function TxRow({
                 ? `${typeLabel} · `
                 : ""}
             {tx.date.slice(11, 16)}
+            {feeCents
+              ? ` · Fee ${formatMoney(feeCents)}`
+              : ""}
           </span>
         </span>
 
@@ -399,10 +428,11 @@ export function TransactionList({
                 </Private>
               </header>
               <div className="divide-y divide-border">
-                {g.txs.map((t) => (
+                {foldFeeRows(g.txs).map(({ tx: t, feeCents }) => (
                   <TxRow
                     key={t.id}
                     tx={t}
+                    feeCents={feeCents}
                     onSelect={() => setSelected(t)}
                     onSetCategory={onSetCategory}
                   />

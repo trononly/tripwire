@@ -6,7 +6,7 @@ import { fireEvent, render, screen, waitFor, within, act } from "@testing-librar
 import "@testing-library/jest-dom/vitest";
 
 import { Browser } from "@wailsio/runtime";
-import { TransactionList, formatAmount } from "@/components/transaction-list";
+import { TransactionList, foldFeeRows, formatAmount } from "@/components/transaction-list";
 import type { Group } from "@/components/transaction-list";
 import { typeStyle } from "@/lib/transaction-types";
 import {
@@ -143,7 +143,7 @@ import {
 } from "@/lib/category-budgets";
 import type * as categoryModels from "../bindings/mpesa-analyzer/internal/categories/models";
 import type * as parser from "../bindings/mpesa-analyzer/internal/parser/models";
-import { mergeSmsWallets } from "@/lib/sms-wallets";
+import { estimateFeeCents, feeSamples } from "@/lib/fee-preview";
 
 // Keep every other import of the Wails runtime intact; only the browser
 // opener is a spy so external-url stays testable off-device.
@@ -1760,28 +1760,49 @@ describe("privacy mode", () => {
 	});
 });
 
-describe("SMS wallet merge for categories", () => {
-	function tx(id: string, day: number, description = "Shop"): parser.Transaction {
+describe("fee preview from history", () => {
+	function tx(
+		id: string,
+		minute: string,
+		amount: number,
+		description = "Shop",
+		type = "send_money",
+	) {
 		return {
 			id,
-			date: `2026-12-${String(day).padStart(2, "0")} 12:00:00`,
+			date: `2026-12-01 ${minute}:00`,
 			description,
-			amount: -100,
+			amount,
 			balance: 0,
 			status: "",
-		} as parser.Transaction;
+			type,
+		} as unknown as parser.Transaction;
 	}
 
-	it("combines every SIM wallet and dedupes overlapping receipts", () => {
-		const sim0 = [tx("A", 30), tx("B", 20)];
-		const sim1 = [tx("B", 20), tx("C", 10)];
-		const merged = mergeSmsWallets([sim0, sim1]);
-		expect(merged.map((t) => t.id)).toEqual(["A", "B", "C"]);
+	it("pairs a charge row with the same-minute transfer", () => {
+		const samples = feeSamples([
+			tx("FEE1", "19:59", -700, "Transfer Charge"),
+			tx("TX1", "19:59", -22000),
+			tx("TX2", "10:00", -50000),
+		]);
+		expect(samples).toEqual([{ amountCents: 22000, feeCents: 700 }]);
+		expect(estimateFeeCents(samples, 22000)).toBe(700);
+		expect(estimateFeeCents(samples, 30000)).toBe(700);
+		expect(estimateFeeCents(samples, 10000)).toBe(700);
+		expect(estimateFeeCents([], 22000)).toBeNull();
+		expect(estimateFeeCents(samples, 0)).toBeNull();
 	});
 
-	it("drops rows without a receipt id", () => {
-		const merged = mergeSmsWallets([[tx("", 28), tx("A", 10)]]);
-		expect(merged.map((t) => t.id)).toEqual(["A"]);
+	it("folds a fee row into its parent transaction", () => {
+		const rows = foldFeeRows([
+			tx("FEE1", "19:59", -700, "Transfer Charge", "fees"),
+			tx("TX1", "19:59", -22000),
+			tx("TX2", "10:00", -50000),
+		] as never);
+		expect(rows).toEqual([
+			{ tx: expect.objectContaining({ id: "TX1" }), feeCents: 700 },
+			{ tx: expect.objectContaining({ id: "TX2" }), feeCents: undefined },
+		]);
 	});
 });
 

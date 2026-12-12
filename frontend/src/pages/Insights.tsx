@@ -8,6 +8,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RecurringPayments } from "@/components/recurring-payments";
+import { InsightsTabs } from "@/components/insights-tabs";
 import { usePlanReminders } from "@/hooks/use-plan-reminders";
 import { useRecurringPlans } from "@/hooks/use-recurring-plans";
 import { ALL_MONTHS, useMonthScope } from "@/hooks/use-month-scope";
@@ -241,6 +242,7 @@ export default function Insights({
   if (transactions.length === 0) {
     return (
       <div className="space-y-6">
+        <InsightsTabs />
         <Card className="flex min-h-72 items-center justify-center">
           <CardContent className="flex max-w-sm flex-col items-center gap-4 pt-2 text-center">
             <Lightbulb className="size-8 text-muted-foreground" />
@@ -262,6 +264,7 @@ export default function Insights({
 
   return (
     <div className="space-y-6">
+      <InsightsTabs />
       {scope.months.length > 0 && (
         <div className="flex items-center gap-2">
           <MonthPickerSheet

@@ -1,5 +1,5 @@
 import { useTheme } from "next-themes";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -15,10 +15,6 @@ import { setAppLock, useAppLock } from "@/lib/app-lock";
 import { authenticateWithBiometrics } from "@/lib/biometric";
 import { removeAppStorage } from "@/lib/app-reset";
 import { SMS_AUTO_PAUSED_KEY } from "@/lib/sms-state";
-import {
-  setAutoConfirmEnabled,
-  useAutoConfirmEnabled,
-} from "@/lib/payment-settings";
 import { cn } from "@/lib/utils";
 import {
   isSelectableWallet,
@@ -38,7 +34,6 @@ import {
   ussdAutomationEnabled,
   type SmsPermissions,
 } from "@/lib/sms-bridge";
-import { SODA_URL, openExternalUrl } from "@/lib/external-url";
 import type * as store from "../../bindings/mpesa-analyzer/internal/store/models";
 import type { Updater } from "@/hooks/use-updater";
 import { ChangelogButton } from "@/components/changelog-dialog";
@@ -347,7 +342,7 @@ export default function Settings({
   updater: Updater;
 }) {
   const debug = useDevMode();
-  const autoConfirm = useAutoConfirmEnabled();
+  const navigate = useNavigate();
   const smsRecords = statements.filter((s) => s.source === "sms");
   const statementRecords = statements.filter((s) => s.source !== "sms");
   // Opening Settings re-resolves carrier names for wallets imported
@@ -415,13 +410,6 @@ export default function Settings({
                 </Link>
               </SettingRow>
             )}
-            <SettingRow label="Auto-confirm after PIN">
-              <Switch
-                checked={autoConfirm}
-                onCheckedChange={setAutoConfirmEnabled}
-                label="Auto-confirm after PIN"
-              />
-            </SettingRow>
             <SettingRow label="App updates" sub={updatesSub}>
               <Button
                 variant="outline"
@@ -617,7 +605,7 @@ export default function Settings({
         Tripwire is free and open source, and if it saves you money you can{" "}
         <button
           type="button"
-          onClick={() => openExternalUrl(SODA_URL)}
+          onClick={() => navigate("/send?phone=0796881192")}
           className="underline underline-offset-2 transition-colors hover:text-foreground"
         >
           buy me a soda

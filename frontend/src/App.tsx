@@ -30,7 +30,6 @@ import { SeedDemoStatement } from "../bindings/mpesa-analyzer/parseservice";
 import { demoTransactions } from "@/lib/demo-statement";
 import { useStatements } from "@/hooks/use-statements";
 import { useSmsEngine } from "@/hooks/use-sms-engine";
-import { useCategoryTransactions } from "@/hooks/use-category-transactions";
 import { useSimNames } from "@/hooks/use-sim-names";
 import { useSafeAreaInsets } from "@/hooks/use-safe-area";
 import { useSystemBars } from "@/hooks/use-system-bars";
@@ -115,11 +114,6 @@ function App() {
   // for its wallet. Until then an empty list means "not loaded yet", so the
   // Dashboard shows skeletons rather than claiming there is no data.
   const txs = mode === "sms" ? sms.smsTxs : stmts.statementTxs;
-  const categoryData = useCategoryTransactions({
-    mode,
-    statements: stmts.statements,
-    activeTransactions: txs,
-  });
   const [analysisResult, setAnalysisResult] =
     useState<analysis.AnalysisResult | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(false);
@@ -303,18 +297,37 @@ function App() {
                   path="/categories"
                   element={
                     <Categories
-                      transactions={categoryData.transactions}
-                      scopeLabel={categoryData.scopeLabel}
+                      transactions={txs}
+                      scopeLabel={
+                        mode === "sms"
+                          ? (smsMetas.find((m) => m.id === sms.smsRecordId)
+                              ?.simLabel ??
+                            smsMetas.find((m) => m.id === sms.smsRecordId)
+                              ?.name ??
+                            "Active SMS wallet")
+                          : "Active statement"
+                      }
                     />
                   }
                 />
                 <Route
                   path="/send"
-                  element={<Send simKey={paySim} />}
+                  element={
+                    <Send
+                      simKey={paySim}
+                      transactions={txs}
+                      balanceCents={analysisResult?.totals.closingBalance ?? null}
+                    />
+                  }
                 />
                 <Route
                   path="/lipa"
-                  element={<Lipa simKey={paySim} />}
+                  element={
+                    <Lipa
+                      simKey={paySim}
+                      balanceCents={analysisResult?.totals.closingBalance ?? null}
+                    />
+                  }
                 />
                 <Route
                   path="/settings"

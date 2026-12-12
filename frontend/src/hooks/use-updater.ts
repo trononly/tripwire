@@ -59,7 +59,7 @@ export interface Updater {
 
 const LAST_CHECK_KEY = "tripwire.update-last-check";
 const SKIPPED_KEY = "tripwire.update-skipped";
-const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
 
 function readSkipped(): string {
 	try {
@@ -81,7 +81,7 @@ function readLastCheck(): number {
  * In-app updater: compares the installed build against the latest GitHub
  * Release and downloads the `Tripwire-<version>.apk` asset through the
  * native bridge, which hands it to the system installer. Auto-checks at
- * most once a day on Android; desktop and bridgeless builds stay idle.
+ * most once every two hours on Android; desktop and bridgeless builds stay idle.
  */
 export function useUpdater(): Updater {
 	const [status, setStatus] = useState<UpdaterStatus>("idle");
@@ -221,7 +221,7 @@ export function useUpdater(): Updater {
 		[],
 	);
 
-	// Auto-check on launch, at most once a day. Silent unless an update
+	// Auto-check on launch, at most once every two hours. Silent unless an update
 	// is actually available.
 	useEffect(() => {
 		if (!isAndroidBridge() || !isUpdateBridge()) return;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
 	Card,
 	CardContent,
@@ -13,6 +14,10 @@ import {
 	AutomationOffPanel,
 } from "@/components/automation-gate";
 import { useAutomationAvailable } from "@/hooks/use-automation-available";
+import {
+	setAutoConfirmEnabled,
+	useAutoConfirmEnabled,
+} from "@/lib/payment-settings";
 import {
 	batteryGuidance,
 	batteryRiskReasons,
@@ -32,6 +37,7 @@ import {
  */
 export function AutomationSettingsCard() {
 	const auto = useAutomationAvailable();
+	const autoConfirm = useAutoConfirmEnabled();
 	const [diagnostics, setDiagnostics] =
 		useState<AutomationDiagnostics | null>(null);
 
@@ -105,6 +111,21 @@ export function AutomationSettingsCard() {
 						</Button>
 					</div>
 				) : null}
+
+				<div className="flex items-center justify-between gap-4 border-t border-border pt-3">
+					<div className="min-w-0">
+						<p className="text-sm">Auto-confirm after PIN</p>
+						<p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+							Tripwire taps the final 1 = Yes for you after you enter
+							your PIN. Off by default: you confirm it yourself.
+						</p>
+					</div>
+					<Switch
+						checked={autoConfirm}
+						onCheckedChange={setAutoConfirmEnabled}
+						label="Auto-confirm after PIN"
+					/>
+				</div>
 
 				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
 					<span className="text-xs text-muted-foreground">

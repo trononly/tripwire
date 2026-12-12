@@ -6,6 +6,7 @@ import { ReceiptText, ShoppingCart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AutomationInterruptedNotice, AutomationStatusLine } from "@/components/automation-gate";
+import { Private } from "@/components/privacy";
 import { useAutomationAvailable } from "@/hooks/use-automation-available";
 import { isQuickEntryInFlight } from "@/lib/automation-status";
 import AmountField from "@/components/amount-field";
@@ -13,7 +14,7 @@ import FavouriteStar from "@/components/favourite-star";
 import FavouritesRow from "@/components/favourites-row";
 import LipaFavouritesSheet from "@/components/lipa-favourites-sheet";
 import { cn } from "@/lib/utils";
-import { formatAmountInput } from "@/lib/format";
+import { formatAmountInput, formatMoney } from "@/lib/format";
 import {
   isActiveLipaFavourite,
   type LipaFavourite,
@@ -47,7 +48,13 @@ const TABS: { id: LipaTab; label: string; icon: typeof ReceiptText }[] = [
  * simKey pins the dial to the active wallet's SIM so the phone does not
  * show its call-SIM chooser; null lets the native bridge pick a line.
  */
-export default function Lipa({ simKey }: { simKey?: string | null }) {
+export default function Lipa({
+  simKey,
+  balanceCents,
+}: {
+  simKey?: string | null;
+  balanceCents?: number | null;
+}) {
   const location = useLocation();
   const paramTab = new URLSearchParams(location.search).get("tab");
   const [tab, setTab] = useState<LipaTab>(
@@ -317,6 +324,17 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
             : undefined
         }
       />
+
+      {balanceCents != null && (
+        <Private label="Tap to reveal balance">
+          <p className="text-[13px] text-muted-foreground">
+            Balance{" "}
+            <span className="font-medium text-foreground tabular-nums">
+              {formatMoney(balanceCents)}
+            </span>
+          </p>
+        </Private>
+      )}
 
       {interrupted ? (
         <AutomationInterruptedNotice

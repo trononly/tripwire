@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/page-header";
+import { InsightsTabs } from "@/components/insights-tabs";
 import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -110,6 +111,7 @@ export default function Categories({
 
 	return (
 		<div className="space-y-4">
+			<InsightsTabs />
 			<PageHeader
 				title="Categories"
 				actions={
