@@ -167,13 +167,6 @@ function PrivacyRow() {
       setPrivacyMode(true);
       return;
     }
-    // Turning the veil off is the one action that should prove it is the
-    // owner holding the phone. Desktop has no prompt; Android asks for the
-    // biometric or device credential and only then reveals the figures.
-    if (!isAndroidBridge() || !window.wails?.authenticate) {
-      setPrivacyMode(false);
-      return;
-    }
     setChecking(true);
     const ok = await authenticateWithBiometrics("Turn off Privacy mode");
     setChecking(false);
@@ -196,12 +189,6 @@ function PrivacyRow() {
   );
 }
 
-/**
- * Android only: the whole app asks for the owner's fingerprint or device
- * credential before showing the ledger. Both directions ask for the prompt -
- * turning the lock off is exactly the move someone else holding the phone
- * would make. A phone with nothing enrolled cannot turn it on.
- */
 function AppLockRow() {
   const on = useAppLock();
   const [checking, setChecking] = useState(false);
@@ -658,8 +645,6 @@ function ResetSetting() {
       // launch drain would merge them into the fresh store on reload.
       drainPendingSms();
       try {
-        // Keep the onboarding progress: a data reset should not replay the
-        // tour. Settings → Restart onboarding session is the explicit replay.
         removeAppStorage();
         // Android does not let an app revoke its own runtime permissions.
         // The reset still gives an empty app: automatic full-inbox reads

@@ -7,7 +7,6 @@ import { authenticateWithBiometrics } from "@/lib/biometric";
 // setting itself persists; individual reveals are per-mount and never stored.
 export const PRIVACY_MODE_KEY = "mpesa-analyzer.privacy-mode";
 const PRIVACY_EVENT = "mpesa-analyzer.privacy-mode-changed";
-/** A revealed figure goes back behind the veil after this long. */
 const REVEAL_MS = 2 * 60 * 1000;
 
 /** Default off: the veil is opt-in, never a surprise on first launch. */
@@ -53,10 +52,8 @@ export function usePrivacyMode(): boolean {
 }
 
 /**
- * One figure's veil state. Returns whether it should currently be blurred and
- * a toggle action. A revealed figure blurs again when tapped, so Privacy Mode
- * is a repeatable veil, not a one-way reveal. Reveals are per-mount and reset
- * whenever Privacy Mode is switched off.
+ * One figure's veil state. Revealing asks for the phone's biometrics and
+ * re-blurs after two minutes; tapping a revealed figure hides it again.
  */
 export function useReveal() {
 	const privacy = usePrivacyMode();
@@ -73,14 +70,12 @@ export function useReveal() {
 	const blurred = privacy && !revealed;
 	const toggle = useCallback(async () => {
 		if (!privacy) return;
-		// Tapping again puts the figure back immediately.
 		if (revealed) {
 			window.clearTimeout(timer.current);
 			timer.current = 0;
 			setRevealed(false);
 			return;
 		}
-		// A reveal is an unlock: prove it is the owner before showing money.
 		const ok = await authenticateWithBiometrics("Reveal this balance");
 		if (!ok) return;
 		vibrateIfEnabled(8);

@@ -45,10 +45,8 @@ export default function Categories({
 	transactions,
 	scopeLabel,
 }: {
-	/** The dataset for usage and budgets (every SIM wallet in SMS mode). */
 	transactions: parser.Transaction[];
-	/** What scope those figures cover, e.g. “All SIM wallets”. */
-	scopeLabel?: string;
+	scopeLabel: string;
 }) {
 	const { categories, loading, error, reload } = useCategories();
 	const { totals } = useCustomCategoryTotals(transactions, true);

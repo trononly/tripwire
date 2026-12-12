@@ -2,7 +2,6 @@ import { Events } from "@wailsio/runtime";
 
 import { isAndroidBridge } from "@/lib/sms-bridge";
 
-/** Outcome of one biometric/device-credential prompt. */
 export interface BiometricAuthResult {
 	ok: boolean;
 	/** Native failure reason, e.g. "no biometrics or device credential enrolled". */
@@ -40,10 +39,6 @@ export function requestBiometricAuth(reason: string): Promise<BiometricAuthResul
 	});
 }
 
-/**
- * Show the phone's biometric/device-credential prompt. Resolves true only
- * after a successful authentication.
- */
 export function authenticateWithBiometrics(reason: string): Promise<boolean> {
 	return requestBiometricAuth(reason).then((result) => result.ok);
 }

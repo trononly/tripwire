@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AutomationInterruptedNotice, AutomationStatusLine } from "@/components/automation-gate";
 import { useAutomationAvailable } from "@/hooks/use-automation-available";
+import { isQuickEntryInFlight } from "@/lib/automation-status";
 import AmountField from "@/components/amount-field";
 import FavouriteStar from "@/components/favourite-star";
 import FavouritesRow from "@/components/favourites-row";
@@ -90,11 +91,7 @@ export default function Send({ simKey }: { simKey?: string | null }) {
   const phoneOk = normalizePhone(phone) !== "";
   const amountOk = isValidAmount(amount);
   const valid = phoneOk && amountOk;
-  const busy =
-    qe.status === "starting" ||
-    qe.status === "step" ||
-    qe.status === "awaiting-pin" ||
-    qe.status === "awaiting-confirm";
+  const busy = isQuickEntryInFlight(qe.status);
   const interrupted = qe.status === "interrupted" || qe.status === "aborted";
   const favouriteSaved =
     phoneOk &&
@@ -292,7 +289,7 @@ export default function Send({ simKey }: { simKey?: string | null }) {
         }
         favourites={fav.favourites}
         loading={fav.loading}
-        focusId={favEditId}
+        autoEditId={favEditId}
         picking={fav.picking}
         canPick={fav.canPick}
         defaultPhone={phoneOk ? normalizePhone(phone) : ""}

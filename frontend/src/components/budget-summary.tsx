@@ -16,8 +16,7 @@ export function BudgetSummaryCard({
 }: {
 	summary: BudgetSummary;
 	month: string;
-	/** What scope the figures cover, e.g. “All SIM wallets”. */
-	scopeLabel?: string;
+	scopeLabel: string;
 }) {
 	const over = summary.totalSpent > summary.totalBudget;
 	const fill = Math.min(100, Math.max(0, summary.percent));
@@ -31,8 +30,7 @@ export function BudgetSummaryCard({
 							Monthly budgets
 						</h2>
 						<span className="truncate text-[12px] text-muted-foreground">
-							{monthLabel(month)}
-							{scopeLabel ? ` · ${scopeLabel}` : ""}
+							{monthLabel(month)} · {scopeLabel}
 						</span>
 					</div>
 					<p className="num shrink-0 text-sm tabular-nums">

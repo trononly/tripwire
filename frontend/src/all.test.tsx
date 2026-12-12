@@ -22,7 +22,7 @@ import {
 	canStartQuickEntry,
 	batteryRiskReasons,
 	formatAutomationDiagnostics,
-	interruptedCopy,
+	outcomeCopy,
 	isInterruptionCode,
 	isXiaomiLike,
 } from "@/lib/automation-status";
@@ -1324,7 +1324,7 @@ describe("FavouritesList", () => {
 					{ id: "a", name: "Alice" },
 					{ id: "b", name: "Bob" },
 				]}
-				focusId="b"
+				autoEditId="b"
 				onRename={vi.fn()}
 				onRemove={vi.fn()}
 				onReorder={vi.fn()}
@@ -1845,11 +1845,9 @@ describe("app lock", () => {
 	it("ignores a pause event delivered after the resume", () => {
 		const lock = createLockController({ enabled: () => true });
 		lock.recordVisible(10_000);
-		// The queued native pause from before the resume must not arm the
-		// next one.
 		lock.recordHidden(9_000);
 		expect(lock.recordVisible(11_000)).toBe(false);
-		expect(lock.isLocked()).toBe(true); // still the launch lock
+		expect(lock.isLocked()).toBe(true);
 	});
 
 	it("needs authentication to turn the lock on or off", async () => {
@@ -1874,7 +1872,6 @@ describe("app lock", () => {
 		expect((await setAppLock(true, async () => ({ ok: true }))).ok).toBe(true);
 		expect(getAppLockEnabled()).toBe(true);
 
-		// Turning it off is just as protected.
 		expect((await setAppLock(false, async () => ({ ok: false }))).ok).toBe(
 			false,
 		);
@@ -2288,17 +2285,17 @@ describe("automation status", () => {
 	});
 
 	it("uses safety copy for interrupted and confirmed outcomes", () => {
-		const copy = interruptedCopy("accessibility-disconnected");
+		const copy = outcomeCopy("accessibility-disconnected");
 		expect(copy.title).toBe("Automation was interrupted");
 		expect(copy.body).toMatch(/Check your M-Pesa transaction status/);
 		expect(copy.body.toLowerCase()).not.toContain("uiautomation");
 		expect(copy.body.toLowerCase()).not.toContain("t3");
 
-		const cancelled = interruptedCopy("payment-cancelled");
+		const cancelled = outcomeCopy("payment-cancelled");
 		expect(cancelled.title).toBe("Payment cancelled");
 		expect(cancelled.body).toMatch(/no money was sent/i);
 
-		const failed = interruptedCopy("payment-failed");
+		const failed = outcomeCopy("payment-failed");
 		expect(failed.title).toBe("Payment failed");
 		expect(failed.body).toMatch(/no money was sent/i);
 	});

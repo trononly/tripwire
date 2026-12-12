@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AutomationInterruptedNotice, AutomationStatusLine } from "@/components/automation-gate";
 import { useAutomationAvailable } from "@/hooks/use-automation-available";
+import { isQuickEntryInFlight } from "@/lib/automation-status";
 import AmountField from "@/components/amount-field";
 import FavouriteStar from "@/components/favourite-star";
 import FavouritesRow from "@/components/favourites-row";
@@ -85,11 +86,7 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
     isValidPaybill(paybill) && isValidAccount(account) && isValidAmount(amount);
   const tillOk = isValidTill(till) && isValidAmount(amount);
   const valid = tab === "paybill" ? paybillOk : tillOk;
-  const busy =
-    qe.status === "starting" ||
-    qe.status === "step" ||
-    qe.status === "awaiting-pin" ||
-    qe.status === "awaiting-confirm";
+  const busy = isQuickEntryInFlight(qe.status);
   const interrupted = qe.status === "interrupted" || qe.status === "aborted";
 
   const currentNumber = tab === "paybill" ? paybill : till;
@@ -355,7 +352,7 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
         kind={tab}
         favourites={fav.favourites}
         loading={fav.loading}
-        focusId={favEditId}
+        autoEditId={favEditId}
         defaultNumber={currentNumber}
         defaultAccount={currentAccount}
         onAdd={fav.add}

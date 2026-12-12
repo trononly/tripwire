@@ -433,17 +433,20 @@ function TourRun({
     };
   }, []);
 
-  const finish = useCallback(() => {
-    askedNotification.current = false;
-    onFinish(steps.slice(0, index + 1));
-  }, [index, onFinish, steps]);
+  const endTour = useCallback(
+    (shown: readonly TourStep[]) => {
+      askedNotification.current = false;
+      onFinish(shown);
+    },
+    [onFinish],
+  );
 
-  // Skip ends the tour for good: every step counts as seen, not only the
-  // ones that happened to be shown before the user tapped Skip.
-  const skip = useCallback(() => {
-    askedNotification.current = false;
-    onFinish(steps);
-  }, [onFinish, steps]);
+  const finish = useCallback(
+    () => endTour(steps.slice(0, index + 1)),
+    [endTour, index, steps],
+  );
+
+  const skip = useCallback(() => endTour(steps), [endTour, steps]);
 
   const advance = useCallback(() => {
     setRect(null);

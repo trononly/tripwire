@@ -2,10 +2,9 @@ import { useSyncExternalStore } from "react";
 
 import { STEPS } from "@/lib/onboarding-steps";
 
-// Onboarding progress survives Settings → Reset app; the explicit
-// "Restart onboarding session" control is the way to replay the tour.
-const DONE_KEY = "mpesa-analyzer.onboarding.done";
-const SEEN_KEY = "mpesa-analyzer.onboarding.seen";
+export const ONBOARDING_PREFIX = "mpesa-analyzer.onboarding.";
+const DONE_KEY = `${ONBOARDING_PREFIX}done`;
+const SEEN_KEY = `${ONBOARDING_PREFIX}seen`;
 
 function readDone(): boolean {
   try {

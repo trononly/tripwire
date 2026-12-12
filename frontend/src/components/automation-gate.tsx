@@ -1,6 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { interruptedCopy } from "@/lib/automation-status";
+import { outcomeCopy } from "@/lib/automation-status";
 import { isAndroidBridge, openUssdAutomationSettings } from "@/lib/sms-bridge";
 
 /** Automation is switched off in Android Accessibility settings. */
@@ -152,7 +152,7 @@ export function AutomationInterruptedNotice({
 	code?: string;
 	onDismiss: () => void;
 }) {
-	const copy = interruptedCopy(code);
+	const copy = outcomeCopy(code);
 	return (
 		<div
 			role="alert"

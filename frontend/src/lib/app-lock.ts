@@ -7,24 +7,23 @@ import {
 	type BiometricAuthResult,
 } from "@/lib/biometric";
 
-// App lock: the ledger stays unreadable until the phone proves it is the
-// owner. The setting persists; the lock itself is per-session, so a cold
-// launch starts locked and no reveal state ever survives a restart.
 export const APP_LOCK_KEY = "mpesa-analyzer.app-lock";
 const APP_LOCK_EVENT = "mpesa-analyzer.app-lock-changed";
 
-/**
- * A trip to the background shorter than this reopens where the user left
- * off. Longer (a pocketed phone, another app) re-locks on resume.
- */
 export const APP_LOCK_GRACE_MS = 30_000;
 
-/** Default off: never surprise a user who has not asked for a lock. */
+function ignoreErrors(fn: () => void): void {
+	try {
+		fn();
+	} catch {
+		return;
+	}
+}
+
 export function getAppLockEnabled(): boolean {
 	try {
 		return localStorage.getItem(APP_LOCK_KEY) === "1";
 	} catch {
-		/* private mode: stays session-only */
 		return false;
 	}
 }
@@ -32,22 +31,16 @@ export function getAppLockEnabled(): boolean {
 export function setAppLockEnabled(on: boolean): void {
 	try {
 		localStorage.setItem(APP_LOCK_KEY, on ? "1" : "0");
-	} catch {
-		/* private mode: stays session-only */
-	}
-	try {
 		window.dispatchEvent(new Event(APP_LOCK_EVENT));
 	} catch {
-		/* non-DOM: no-op */
+		return;
 	}
 }
 
-/** Outcome of flipping the setting after the owner proved it is them. */
 export interface AppLockChange {
 	ok: boolean;
 	/** The phone has no enrolled fingerprint/face or device credential. */
 	unavailable?: boolean;
-	error?: string;
 }
 
 /**
@@ -65,7 +58,6 @@ export async function setAppLock(
 	if (!result.ok) {
 		return {
 			ok: false,
-			error: result.error,
 			unavailable: /no biometrics|not enrolled|no device credential/i.test(
 				result.error ?? "",
 			),
@@ -75,7 +67,6 @@ export async function setAppLock(
 	return { ok: true };
 }
 
-/** Live App lock setting, synced across components and tabs. */
 export function useAppLock(): boolean {
 	const [value, setValue] = useState(getAppLockEnabled);
 	useEffect(() => {
@@ -90,15 +81,9 @@ export function useAppLock(): boolean {
 	return value;
 }
 
-/**
- * The session lock. Plain state plus timestamps, with the prompt injected,
- * so the lock decisions are testable without a device.
- */
 export interface LockController {
 	isLocked(): boolean;
 	subscribe(listener: () => void): () => void;
-	/** Lock now, blocking the app behind the overlay. */
-	lock(): void;
 	/** Drop the lock without a prompt (the setting was switched off). */
 	release(): void;
 	/** Record the moment the app went to the background. */
@@ -115,21 +100,11 @@ export interface LockController {
 export function createLockController(deps: {
 	enabled?: () => boolean;
 	authenticate?: (reason: string) => Promise<boolean>;
-	now?: () => number;
-	graceMs?: number;
 } = {}): LockController {
 	const enabled = deps.enabled ?? getAppLockEnabled;
 	const authenticate = deps.authenticate ?? authenticateWithBiometrics;
-	const now = deps.now ?? Date.now;
-	const graceMs = deps.graceMs ?? APP_LOCK_GRACE_MS;
 
-	// Locked on launch when the setting is on: the ledger never paints
-	// readable before the first unlock.
 	let locked = enabled();
-	// When the app last left / returned to the foreground. The native pause
-	// event can arrive after the resume (the WebView is paused), so a
-	// timestamp older than the last resume is discarded instead of arming a
-	// stale lock for the next one.
 	let hiddenAt: number | null = null;
 	let lastVisibleAt = 0;
 	const listeners = new Set<() => void>();
@@ -151,33 +126,27 @@ export function createLockController(deps: {
 				listeners.delete(listener);
 			};
 		},
-		lock() {
-			setLocked(true);
-		},
 		release() {
 			hiddenAt = null;
 			setLocked(false);
 		},
 		recordHidden(at) {
-			const stamp = at ?? now();
-			// A queued background event delivered after resume is not a new
-			// trip to the background.
+			const stamp = at ?? Date.now();
 			if (stamp < lastVisibleAt) return;
 			hiddenAt = hiddenAt === null ? stamp : Math.min(hiddenAt, stamp);
 		},
 		recordVisible(at) {
-			const stamp = at ?? now();
+			const stamp = at ?? Date.now();
 			lastVisibleAt = Math.max(lastVisibleAt, stamp);
 			const hidden = hiddenAt;
 			hiddenAt = null;
 			if (hidden === null || !enabled()) return false;
-			if (stamp - hidden <= graceMs) return false;
+			if (stamp - hidden <= APP_LOCK_GRACE_MS) return false;
 			setLocked(true);
 			return true;
 		},
 		async unlock() {
 			if (!locked) return true;
-			// The setting can be removed out from under a raised overlay.
 			if (!enabled()) {
 				setLocked(false);
 				return true;
@@ -196,19 +165,14 @@ let controller: LockController | null = null;
 export function appLockController(): LockController {
 	if (controller) return controller;
 	controller = createLockController();
-	try {
+	ignoreErrors(() =>
 		window.addEventListener(APP_LOCK_EVENT, () => {
-			// Switching the setting off must also drop a lock that is already
-			// up, otherwise the next enable would show a stale overlay.
 			if (!getAppLockEnabled()) controller?.release();
-		});
-	} catch {
-		/* non-DOM: no-op */
-	}
+		}),
+	);
 	return controller;
 }
 
-/** Live lock state for the overlay. */
 export function useLocked(): boolean {
 	const [locked, setLocked] = useState(() => appLockController().isLocked());
 	useEffect(() => {

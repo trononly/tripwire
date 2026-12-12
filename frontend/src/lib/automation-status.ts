@@ -117,11 +117,7 @@ export function isInterruptionCode(code?: string | null): boolean {
 	);
 }
 
-/**
- * Safety copy for an interrupted or incomplete run. Never says a payment
- * failed, and never invites an automatic retry.
- */
-export function interruptedCopy(code?: string): {
+export function outcomeCopy(code?: string): {
 	title: string;
 	body: string;
 } {

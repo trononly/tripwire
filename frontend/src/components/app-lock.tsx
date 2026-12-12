@@ -5,13 +5,6 @@ import { Button } from "@/components/ui/button";
 import { appLockController, useAppLock, useAppLockLifecycle, useLocked } from "@/lib/app-lock";
 import { setPrivacyMode } from "@/lib/privacy-mode";
 
-/**
- * Full-screen App lock. Rendered above the router, dialogs, the tour and the
- * bottom bar, so nothing behind it is readable or tappable - the lock is an
- * overlay, not a route, and there is no in-app path around it. A successful
- * unlock lifts Privacy Mode at the same time: the user just proved it is
- * them, so the figures should not stay veiled.
- */
 export function AppLock() {
   const enabled = useAppLock();
   const locked = useLocked();
@@ -19,9 +12,6 @@ export function AppLock() {
 
   const [prompting, setPrompting] = useState(false);
   const promptingRef = useRef(false);
-  // One automatic prompt per lock. A failed or cancelled attempt leaves the
-  // overlay up; the button is the only way to ask again, so a dismissed
-  // prompt does not keep reappearing over the app.
   const autoPrompted = useRef(false);
 
   const unlock = useCallback(async () => {
@@ -39,7 +29,6 @@ export function AppLock() {
 
   useEffect(() => {
     if (!locked) {
-      // The next lock (resume after the grace period) earns its own prompt.
       autoPrompted.current = false;
       return;
     }

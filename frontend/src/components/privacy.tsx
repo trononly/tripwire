@@ -63,10 +63,6 @@ export function Private({
 	);
 }
 
-/**
- * Inline variant for a sentence that carries a money figure (the dashboard
- * finding). Unlocking it follows the same biometric + two-minute rule.
- */
 export function PrivateText({
 	children,
 	label = "Unlock to reveal",

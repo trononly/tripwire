@@ -1,10 +1,3 @@
-// Guided USSD run lifecycle: releasing the Pay button must never cost the
-// arrival receipt. The run belongs to one generation, its timers are held in
-// refs so a finished run cannot resolve the next one, and the pending-receipt
-// marker only goes away on a confirmed non-payment (or its ten-minute window).
-//
-// Kept out of all.test.tsx because it drives a hook with fake timers and a
-// stub event bus.
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,8 +6,6 @@ import { useQuickEntry } from "@/hooks/use-quick-entry";
 import { peekPendingGuidedPayment } from "@/lib/pending-payment";
 import { buildSendScript } from "@/lib/ussd-menus";
 
-// Minimal stand-in for the Wails event bus: On/Once register, emit drives
-// them, reset clears every subscription between tests.
 const wailsEvents = vi.hoisted(() => {
 	type Handler = (ev: { data: unknown }) => void;
 	const handlers = new Map<string, Set<Handler>>();
@@ -72,7 +63,6 @@ function script() {
 	return built;
 }
 
-/** Start a run and wait for the first menu event, as a real session does. */
 function startRun(result: { current: Hook }) {
 	act(() => result.current.start(script()));
 	act(() => {
@@ -267,8 +257,6 @@ describe("guided run lifecycle", () => {
 
 		act(() => result.current.dismiss());
 		expect(result.current.status).toBe("idle");
-		// A late event from the dismissed session is ignored; the receipt
-		// marker is untouched because the SMS may still be on its way.
 		emitState("aborted", { code: "timeout", reason: "timeout" });
 		expect(result.current.status).toBe("idle");
 		expect(peekPendingGuidedPayment()).not.toBeNull();

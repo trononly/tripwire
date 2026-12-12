@@ -22,8 +22,7 @@ export interface FavouritesSheetProps {
 	title?: string;
 	favourites: Favourite[];
 	loading: boolean;
-	/** Row to open in edit mode, set when a chip is held on Send. */
-	focusId?: string | null;
+	autoEditId?: string | null;
 	picking: boolean;
 	canPick: boolean;
 	/** Pre-fills the manual form with what is already typed on Send. */
@@ -46,7 +45,7 @@ export function FavouritesSheet({
 	title = "Favourites",
 	favourites,
 	loading,
-	focusId,
+	autoEditId,
 	picking,
 	canPick,
 	defaultPhone,
@@ -177,7 +176,7 @@ export function FavouritesSheet({
 					<FavouritesList
 						items={items}
 						loading={loading}
-						focusId={focusId}
+						autoEditId={autoEditId}
 						onRename={onRename}
 						onRemove={onRemove}
 						onReorder={onReorder}

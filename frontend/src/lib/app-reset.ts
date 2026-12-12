@@ -1,8 +1,6 @@
-/**
- * What survives an app reset. The tour has its own "Restart onboarding
- * session" control, so wiping data must not force everyone through it again.
- */
-export const ONBOARDING_PREFIX = "mpesa-analyzer.onboarding.";
+import { ONBOARDING_PREFIX } from "@/lib/onboarding-state";
+
+export { ONBOARDING_PREFIX };
 
 /**
  * Settings → Reset app: remove the app's stored settings and keys, leaving
@@ -20,10 +18,6 @@ export function removeAppStorage(): void {
 	for (const key of doomed) localStorage.removeItem(key);
 }
 
-/**
- * Debug `reset` command: wipe the whole WebView storage, but carry the
- * onboarding progress across so the tour does not replay after a reset.
- */
 export function clearAllExceptOnboarding(): void {
 	const kept: Array<[string, string]> = [];
 	for (let i = 0; i < localStorage.length; i += 1) {

@@ -47,7 +47,7 @@ import {
   isAndroidBridge,
   openUssdAutomationSettings,
 } from "@/lib/sms-bridge";
-import { interruptedCopy } from "@/lib/automation-status";
+import { outcomeCopy } from "@/lib/automation-status";
 import { isValidAmount } from "@/lib/ussd-menus";
 import type { RecurringPlan } from "../../bindings/mpesa-analyzer/internal/store/models";
 
@@ -146,7 +146,7 @@ export function RecurringPayments({
 
   useEffect(() => {
     if (qe.status === "aborted") {
-      const copy = interruptedCopy(qe.code ?? undefined);
+      const copy = outcomeCopy(qe.code ?? undefined);
       toast.error(copy.title, { description: copy.body });
       setRunningPlan(null);
     }

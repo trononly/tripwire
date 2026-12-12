@@ -41,8 +41,6 @@ export function useQuickEntry() {
   const offRef = useRef<(() => void) | null>(null);
   const startOffRef = useRef<(() => void) | null>(null);
   const floorRef = useRef(0);
-  // Identifies the run every timer and listener belongs to. start() bumps it,
-  // so a late callback from a finished run can recognise it is stale.
   const runRef = useRef(0);
   const statusRef = useRef<QuickEntryStatus>("idle");
   statusRef.current = status;
@@ -63,8 +61,6 @@ export function useQuickEntry() {
 
   const dismiss = useCallback(() => {
     activeRef.current = false;
-    // Retire this run: a late progress event from the session the user just
-    // dismissed must not reopen the notice or touch the next payment.
     runRef.current++;
     cleanup();
     setStatus("idle");
@@ -77,8 +73,6 @@ export function useQuickEntry() {
       if (!canStartQuickEntry(statusRef.current, activeRef.current)) return;
       activeRef.current = true;
       cleanup();
-      // Every run gets its own generation: listeners and timers armed here
-      // can never resolve a run that replaced them.
       const run = ++runRef.current;
       const isCurrent = () => runRef.current === run;
       setStatus("starting");
@@ -130,11 +124,6 @@ export function useQuickEntry() {
             break;
           case "aborted": {
             const abortCode = data.code ?? null;
-            // The accessibility service lost the screen, not the payment, or
-            // the dialog closed after the PIN and the SMS is still coming.
-            // The user may still complete it, so do not claim an outcome or
-            // clear the receipt marker. Release the buttons quietly and let
-            // the SMS receipt (or the next run) settle it.
             if (
               abortCode === "accessibility-disconnected" ||
               abortCode === "accessibility-reconnected" ||
@@ -156,10 +145,6 @@ export function useQuickEntry() {
             setStatus(interrupted ? "interrupted" : "aborted");
             setCode(abortCode);
             setReason(data.reason ?? "aborted");
-            // A terminal USSD line is proof the request did not go through:
-            // retire the receipt marker so an unrelated spend later cannot
-            // pop it. Every other abort is still an unknown outcome; losing
-            // the screen is not M-Pesa failing.
             if (
               abortCode === "payment-failed" ||
               abortCode === "payment-cancelled"
@@ -182,8 +167,6 @@ export function useQuickEntry() {
         setStatus("interrupted");
         setCode("outcome-unknown");
         setReason("no result after three minutes");
-        // Silence is not proof the payment failed: keep the marker for the
-        // receipt SMS and let the ten-minute window retire it.
       }, 190_000);
       startUssdQuickEntry(script, simKey);
     },

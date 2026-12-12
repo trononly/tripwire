@@ -11,6 +11,7 @@ import { Check, GripVertical, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { favouriteInitials, moveItem } from "@/lib/favourites";
+import { CANCEL_PX, HOLD_MS, startsOnControl } from "@/hooks/use-long-press";
 import { vibrateIfEnabled } from "@/lib/motion-settings";
 import { cn } from "@/lib/utils";
 
@@ -24,8 +25,7 @@ export interface FavouritesListItem {
 export interface FavouritesListProps {
 	items: FavouritesListItem[];
 	loading?: boolean;
-	/** Open this row's editor as soon as the list shows (chip long press). */
-	focusId?: string | null;
+	autoEditId?: string | null;
 	onRename: (id: string, name: string) => Promise<boolean>;
 	onRemove: (id: string) => Promise<boolean>;
 	onReorder: (ids: string[]) => Promise<boolean>;
@@ -52,42 +52,17 @@ interface HoldState {
 	startCenter: number;
 	height: number;
 	centers: number[];
-	/** The hold has become a press-and-hold; release now opens the editor. */
-	armed: boolean;
-	/** A pointer move has turned the hold into a reorder drag. */
-	dragging: boolean;
+	phase: "holding" | "armed" | "dragging";
 	timer: number | null;
 }
 
-const HOLD_MS = 450;
-/** Moving this far before the hold fires means the user is scrolling. */
-const CANCEL_PX = 12;
-/** A mouse can start dragging without waiting out the hold. */
 const MOUSE_DRAG_PX = 6;
-/** Ignore the small jitter of a held finger so a hold still opens the editor. */
 const DRAG_START_PX = 4;
 
-function startsOnControl(
-	target: EventTarget | null,
-	row: EventTarget | null,
-): boolean {
-	const control = (target as HTMLElement | null)?.closest(
-		"button, a, input, select, textarea",
-	);
-	return control !== null && control !== row;
-}
-
-/**
- * The saved list shared by the Send and Lipa sheets. There is no reorder
- * mode: press and hold a row to pick it up and drag, or release the hold to
- * open its inline rename/remove controls. Dropping writes the new order
- * immediately. Mouse users drag on the first move and right-click to edit.
- * Arrow keys on a focused row move it for keyboard users.
- */
 export function FavouritesList({
 	items,
 	loading = false,
-	focusId,
+	autoEditId,
 	onRename,
 	onRemove,
 	onReorder,
@@ -112,16 +87,16 @@ export function FavouritesList({
 	}, [items]);
 
 	useEffect(() => {
-		if (!focusId) {
+		if (!autoEditId) {
 			focusHandled.current = null;
 			return;
 		}
-		if (focusHandled.current === focusId) return;
-		const item = items.find((candidate) => candidate.id === focusId);
+		if (focusHandled.current === autoEditId) return;
+		const item = items.find((candidate) => candidate.id === autoEditId);
 		if (!item) return;
-		focusHandled.current = focusId;
+		focusHandled.current = autoEditId;
 		startEditing(item);
-	}, [focusId, items]);
+	}, [autoEditId, items]);
 
 	// A held row owns the gesture once armed. Without this non-passive
 	// listener the sheet would start scrolling on the first vertical move
@@ -130,7 +105,8 @@ export function FavouritesList({
 		const section = sectionRef.current;
 		if (!section) return;
 		const onTouchMove = (event: TouchEvent) => {
-			if (!holdRef.current?.armed && !dragRef.current) return;
+			const hold = holdRef.current;
+			if ((!hold || hold.phase === "holding") && !dragRef.current) return;
 			event.preventDefault();
 			event.stopPropagation();
 		};
@@ -141,9 +117,7 @@ export function FavouritesList({
 	useEffect(() => {
 		return () => {
 			const hold = holdRef.current;
-			if (hold?.timer !== null && hold?.timer !== undefined) {
-				window.clearTimeout(hold.timer);
-			}
+			if (hold) clearHoldTimer(hold);
 			holdRef.current = null;
 			dragRef.current = null;
 		};
@@ -252,15 +226,14 @@ export function FavouritesList({
 			startCenter: rect.top + rect.height / 2,
 			height: rect.height,
 			centers: holdRows(),
-			armed: false,
-			dragging: false,
+			phase: "holding",
 			timer: null,
 		};
 		holdRef.current = hold;
 		hold.timer = window.setTimeout(() => {
 			if (holdRef.current !== hold) return;
 			hold.timer = null;
-			hold.armed = true;
+			hold.phase = "armed";
 			setArmedId(hold.id);
 			vibrateIfEnabled(10);
 		}, HOLD_MS);
@@ -268,7 +241,7 @@ export function FavouritesList({
 		try {
 			row.setPointerCapture(e.pointerId);
 		} catch {
-			/* pointer already gone */
+			return;
 		}
 	}
 
@@ -280,23 +253,21 @@ export function FavouritesList({
 			e.clientY - hold.startY,
 		);
 
-		if (!hold.armed) {
+		if (hold.phase === "holding") {
 			if (e.pointerType === "mouse") {
 				if (distance <= MOUSE_DRAG_PX) return;
-				// Desktop can drag immediately; waiting out the hold only feels slow.
 				clearHoldTimer(hold);
-				hold.armed = true;
+				hold.phase = "armed";
 			} else {
-				// A finger moving before the hold is scrolling, not dragging.
 				if (distance > CANCEL_PX) cancelHold();
 				return;
 			}
-		} else if (!hold.dragging && distance < DRAG_START_PX) {
+		} else if (hold.phase === "armed" && distance < DRAG_START_PX) {
 			return;
 		}
 
 		e.preventDefault();
-		hold.dragging = true;
+		hold.phase = "dragging";
 		setArmedId(null);
 		const base = dragRef.current ?? makeDrag(hold);
 		applyDrag(pointDrag(base, e.clientY));
@@ -314,7 +285,7 @@ export function FavouritesList({
 				e.currentTarget.releasePointerCapture(e.pointerId);
 			}
 		} catch {
-			/* pointer already gone */
+			void 0;
 		}
 
 		const active = dragRef.current;
@@ -326,7 +297,7 @@ export function FavouritesList({
 			return;
 		}
 
-		if (!hold.armed) return;
+		if (hold.phase === "holding") return;
 		const item = order[hold.index];
 		if (item) {
 			vibrateIfEnabled(6);
@@ -425,12 +396,7 @@ export function FavouritesList({
 								onPointerMove={moveDrag}
 								onPointerUp={finishDrag}
 								onPointerCancel={cancelDrag}
-								onLostPointerCapture={() => {
-									if (!holdRef.current) return;
-									cancelHold();
-									setArmedId(null);
-									applyDrag(null);
-								}}
+								onLostPointerCapture={cancelDrag}
 								onContextMenu={(e) => {
 									if (startsOnControl(e.target, e.currentTarget)) return;
 									e.preventDefault();
