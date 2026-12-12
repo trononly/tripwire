@@ -6,13 +6,15 @@ import { ReceiptText, ShoppingCart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AutomationInterruptedNotice, AutomationStatusLine } from "@/components/automation-gate";
+import { Private } from "@/components/privacy";
 import { useAutomationAvailable } from "@/hooks/use-automation-available";
+import { isQuickEntryInFlight } from "@/lib/automation-status";
 import AmountField from "@/components/amount-field";
 import FavouriteStar from "@/components/favourite-star";
 import FavouritesRow from "@/components/favourites-row";
 import LipaFavouritesSheet from "@/components/lipa-favourites-sheet";
 import { cn } from "@/lib/utils";
-import { formatAmountInput } from "@/lib/format";
+import { formatAmountInput, formatMoney } from "@/lib/format";
 import {
   isActiveLipaFavourite,
   type LipaFavourite,
@@ -46,7 +48,13 @@ const TABS: { id: LipaTab; label: string; icon: typeof ReceiptText }[] = [
  * simKey pins the dial to the active wallet's SIM so the phone does not
  * show its call-SIM chooser; null lets the native bridge pick a line.
  */
-export default function Lipa({ simKey }: { simKey?: string | null }) {
+export default function Lipa({
+  simKey,
+  balanceCents,
+}: {
+  simKey?: string | null;
+  balanceCents?: number | null;
+}) {
   const location = useLocation();
   const paramTab = new URLSearchParams(location.search).get("tab");
   const [tab, setTab] = useState<LipaTab>(
@@ -58,6 +66,7 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const [favOpen, setFavOpen] = useState(false);
+  const [favEditId, setFavEditId] = useState<string | null>(null);
   const startedAt = useRef(0);
 
   useEffect(() => {
@@ -84,11 +93,7 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
     isValidPaybill(paybill) && isValidAccount(account) && isValidAmount(amount);
   const tillOk = isValidTill(till) && isValidAmount(amount);
   const valid = tab === "paybill" ? paybillOk : tillOk;
-  const busy =
-    qe.status === "starting" ||
-    qe.status === "step" ||
-    qe.status === "awaiting-pin" ||
-    qe.status === "awaiting-confirm";
+  const busy = isQuickEntryInFlight(qe.status);
   const interrupted = qe.status === "interrupted" || qe.status === "aborted";
 
   const currentNumber = tab === "paybill" ? paybill : till;
@@ -206,6 +211,10 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
             currentAccount,
           ),
           onPick: () => pickFavourite(f),
+          onEdit: () => {
+            setFavEditId(f.id);
+            setFavOpen(true);
+          },
         }))}
         emptyTitle="Save your regular bills"
         emptyHint="Save a paybill or till for one-tap paying"
@@ -316,6 +325,17 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
         }
       />
 
+      {balanceCents != null && (
+        <Private label="Tap to reveal balance">
+          <p className="text-[13px] text-muted-foreground">
+            Balance{" "}
+            <span className="font-medium text-foreground tabular-nums">
+              {formatMoney(balanceCents)}
+            </span>
+          </p>
+        </Private>
+      )}
+
       {interrupted ? (
         <AutomationInterruptedNotice
           code={qe.code ?? undefined}
@@ -343,10 +363,14 @@ export default function Lipa({ simKey }: { simKey?: string | null }) {
 
       <LipaFavouritesSheet
         open={favOpen}
-        onOpenChange={setFavOpen}
+        onOpenChange={(open) => {
+          setFavOpen(open);
+          if (!open) setFavEditId(null);
+        }}
         kind={tab}
         favourites={fav.favourites}
         loading={fav.loading}
+        autoEditId={favEditId}
         defaultNumber={currentNumber}
         defaultAccount={currentAccount}
         onAdd={fav.add}

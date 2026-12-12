@@ -22,6 +22,7 @@ export interface FavouritesSheetProps {
 	title?: string;
 	favourites: Favourite[];
 	loading: boolean;
+	autoEditId?: string | null;
 	picking: boolean;
 	canPick: boolean;
 	/** Pre-fills the manual form with what is already typed on Send. */
@@ -44,6 +45,7 @@ export function FavouritesSheet({
 	title = "Favourites",
 	favourites,
 	loading,
+	autoEditId,
 	picking,
 	canPick,
 	defaultPhone,
@@ -174,6 +176,7 @@ export function FavouritesSheet({
 					<FavouritesList
 						items={items}
 						loading={loading}
+						autoEditId={autoEditId}
 						onRename={onRename}
 						onRemove={onRemove}
 						onReorder={onReorder}

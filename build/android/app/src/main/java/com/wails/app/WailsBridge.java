@@ -235,7 +235,18 @@ public class WailsBridge {
     }
 
     public void onPause() {
-        if (initialized) nativeOnPause();
+        if (initialized) {
+            nativeOnPause();
+            // App-lock background marker. The payload carries the moment the
+            // Activity paused, not the moment JS runs: a paused WebView can defer
+            // this past the resume, and the JS side needs the real time away.
+            try {
+                JSONObject o = new JSONObject().put("at", System.currentTimeMillis());
+                emitEvent("common:app-pause", o.toString());
+            } catch (Exception e) {
+                Log.e(TAG, "app-pause emit failed", e);
+            }
+        }
     }
 
     public void onStop() {

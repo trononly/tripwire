@@ -2,10 +2,9 @@ import { useSyncExternalStore } from "react";
 
 import { STEPS } from "@/lib/onboarding-steps";
 
-// The mpesa-analyzer. prefix is the app's own settings namespace: Reset
-// app clears it, so a fully reset app replays the tour on next launch.
-const DONE_KEY = "mpesa-analyzer.onboarding.done";
-const SEEN_KEY = "mpesa-analyzer.onboarding.seen";
+export const ONBOARDING_PREFIX = "mpesa-analyzer.onboarding.";
+const DONE_KEY = `${ONBOARDING_PREFIX}done`;
+const SEEN_KEY = `${ONBOARDING_PREFIX}seen`;
 
 function readDone(): boolean {
   try {

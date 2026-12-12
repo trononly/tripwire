@@ -82,18 +82,26 @@ export function batteryGuidance(
 }
 
 /**
+ * True while a run may still be driving the phone dialog. These are the only
+ * states where a foreground return or a timeout is an outcome, not noise.
+ */
+export function isQuickEntryInFlight(status: string): boolean {
+	return (
+		status === "starting" ||
+		status === "step" ||
+		status === "awaiting-pin" ||
+		status === "awaiting-confirm"
+	);
+}
+
+/**
  * Whether a new guided run may start. A run in flight (or an active session
  * that has not reported a terminal state) must never be replaced: a second
  * dial could duplicate a payment.
  */
 export function canStartQuickEntry(status: string, active: boolean): boolean {
 	if (active) return false;
-	return !(
-		status === "starting" ||
-		status === "step" ||
-		status === "awaiting-pin" ||
-		status === "awaiting-confirm"
-	);
+	return !isQuickEntryInFlight(status);
 }
 
 /**
@@ -109,11 +117,7 @@ export function isInterruptionCode(code?: string | null): boolean {
 	);
 }
 
-/**
- * Safety copy for an interrupted or incomplete run. Never says a payment
- * failed, and never invites an automatic retry.
- */
-export function interruptedCopy(code?: string): {
+export function outcomeCopy(code?: string): {
 	title: string;
 	body: string;
 } {
@@ -135,6 +139,16 @@ export function interruptedCopy(code?: string): {
 			return {
 				title: "Payment outcome unknown",
 				body: "Tripwire did not see the menu finish. Check your M-Pesa messages before attempting the payment again.",
+			};
+		case "payment-failed":
+			return {
+				title: "Payment failed",
+				body: "M-Pesa declined the request, so no money was sent. Check the message in the phone dialog before trying again.",
+			};
+		case "payment-cancelled":
+			return {
+				title: "Payment cancelled",
+				body: "The M-Pesa request was cancelled, so no money was sent.",
 			};
 		default:
 			return {

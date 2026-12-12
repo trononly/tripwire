@@ -433,10 +433,20 @@ function TourRun({
     };
   }, []);
 
-  const finish = useCallback(() => {
-    askedNotification.current = false;
-    onFinish(steps.slice(0, index + 1));
-  }, [index, onFinish, steps]);
+  const endTour = useCallback(
+    (shown: readonly TourStep[]) => {
+      askedNotification.current = false;
+      onFinish(shown);
+    },
+    [onFinish],
+  );
+
+  const finish = useCallback(
+    () => endTour(steps.slice(0, index + 1)),
+    [endTour, index, steps],
+  );
+
+  const skip = useCallback(() => endTour(steps), [endTour, steps]);
 
   const advance = useCallback(() => {
     setRect(null);
@@ -725,7 +735,7 @@ function TourRun({
           <Button
             variant="ghost"
             size="sm"
-            onClick={finish}
+            onClick={skip}
             className="absolute top-2 right-2 h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
             Skip

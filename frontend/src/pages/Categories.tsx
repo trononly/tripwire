@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/page-header";
+import { InsightsTabs } from "@/components/insights-tabs";
 import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,9 +44,10 @@ import type * as store from "../../bindings/mpesa-analyzer/internal/store/models
  */
 export default function Categories({
 	transactions,
+	scopeLabel,
 }: {
-	/** The active dataset, used for each category's usage line. */
 	transactions: parser.Transaction[];
+	scopeLabel: string;
 }) {
 	const { categories, loading, error, reload } = useCategories();
 	const { totals } = useCustomCategoryTotals(transactions, true);
@@ -109,6 +111,7 @@ export default function Categories({
 
 	return (
 		<div className="space-y-4">
+			<InsightsTabs />
 			<PageHeader
 				title="Categories"
 				actions={
@@ -127,6 +130,7 @@ export default function Categories({
 				<BudgetSummaryCard
 					summary={budgetSummary}
 					month={budgetReport.month}
+					scopeLabel={scopeLabel}
 				/>
 			) : null}
 

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { vibrateIfEnabled } from "@/lib/motion-settings";
+import { authenticateWithBiometrics } from "@/lib/biometric";
 
 // Privacy Mode (formerly "Secrets Mode"): blurs every money figure behind a
 // tap-to-reveal veil so balances stay unreadable on a shared screen. The
 // setting itself persists; individual reveals are per-mount and never stored.
 export const PRIVACY_MODE_KEY = "mpesa-analyzer.privacy-mode";
 const PRIVACY_EVENT = "mpesa-analyzer.privacy-mode-changed";
+const REVEAL_MS = 2 * 60 * 1000;
 
 /** Default off: the veil is opt-in, never a surprise on first launch. */
 export function getPrivacyModeEnabled(): boolean {
@@ -50,22 +52,39 @@ export function usePrivacyMode(): boolean {
 }
 
 /**
- * One figure's veil state. Returns whether it should currently be blurred and
- * a toggle action. A revealed figure blurs again when tapped, so Privacy Mode
- * is a repeatable veil, not a one-way reveal. Reveals are per-mount and reset
- * whenever Privacy Mode is switched off.
+ * One figure's veil state. Revealing asks for the phone's biometrics and
+ * re-blurs after two minutes; tapping a revealed figure hides it again.
  */
 export function useReveal() {
 	const privacy = usePrivacyMode();
 	const [revealed, setRevealed] = useState(false);
+	const timer = useRef(0);
 	useEffect(() => {
-		if (!privacy) setRevealed(false);
+		if (!privacy) {
+			setRevealed(false);
+			window.clearTimeout(timer.current);
+			timer.current = 0;
+		}
 	}, [privacy]);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
 	const blurred = privacy && !revealed;
-	const toggle = useCallback(() => {
+	const toggle = useCallback(async () => {
 		if (!privacy) return;
+		if (revealed) {
+			window.clearTimeout(timer.current);
+			timer.current = 0;
+			setRevealed(false);
+			return;
+		}
+		const ok = await authenticateWithBiometrics("Reveal this balance");
+		if (!ok) return;
 		vibrateIfEnabled(8);
-		setRevealed((open) => !open);
-	}, [privacy]);
+		setRevealed(true);
+		window.clearTimeout(timer.current);
+		timer.current = window.setTimeout(() => {
+			timer.current = 0;
+			setRevealed(false);
+		}, REVEAL_MS);
+	}, [privacy, revealed]);
 	return { blurred, toggle, reveal: toggle, revealed, enabled: privacy };
 }

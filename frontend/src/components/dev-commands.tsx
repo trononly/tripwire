@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { setDevMode } from "@/hooks/use-konami-code";
 import { setPrivacyMode } from "@/lib/privacy-mode";
 import { isDebugBuild } from "@/lib/sms-bridge";
+import { clearAllExceptOnboarding } from "@/lib/app-reset";
 import type { DataMode } from "@/lib/data-mode";
 
 declare global {
@@ -56,7 +57,7 @@ export function DevCommands({ onMode }: { onMode: (mode: DataMode) => void }) {
 				return on ? "on" : "off";
 			},
 			reset: () => {
-				localStorage.clear();
+				clearAllExceptOnboarding();
 				location.reload();
 				return "reloading";
 			},

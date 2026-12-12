@@ -6,14 +6,17 @@ import type {
 
 import { vibrateIfEnabled } from "@/lib/motion-settings";
 
-const HOLD_MS = 450;
-const CANCEL_PX = 12;
+export const HOLD_MS = 450;
+export const CANCEL_PX = 12;
 
-function startsOnNestedControl(target: EventTarget | null, row: EventTarget | null): boolean {
-  const start = (target as HTMLElement | null)?.closest(
-    "button, a, input, select, textarea",
-  );
-  return start !== null && start !== row;
+export function startsOnControl(
+	target: EventTarget | null,
+	row: EventTarget | null,
+): boolean {
+	const start = (target as HTMLElement | null)?.closest(
+		"button, a, input, select, textarea",
+	);
+	return start !== null && start !== row;
 }
 
 /**
@@ -45,7 +48,7 @@ export function useLongPress(onLongPress: () => void) {
   return {
     onTouchStart(event: ReactTouchEvent) {
       if (
-        startsOnNestedControl(event.target, event.currentTarget)
+        startsOnControl(event.target, event.currentTarget)
       ) {
         return;
       }
@@ -82,7 +85,7 @@ export function useLongPress(onLongPress: () => void) {
     },
     onContextMenu(event: ReactMouseEvent) {
       if (
-        startsOnNestedControl(event.target, event.currentTarget)
+        startsOnControl(event.target, event.currentTarget)
       ) {
         return;
       }

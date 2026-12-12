@@ -396,6 +396,12 @@ public class WailsJSBridge {
         bridge.requestNotificationPermission();
     }
 
+    /** Show the biometric/credential prompt; result via common:biometric. */
+    @JavascriptInterface
+    public void authenticate(String reason) {
+        bridge.authenticate(reason);
+    }
+
     @JavascriptInterface
     public void startUssdQuickEntry(String scriptJson, String simKey) {
         final String script = scriptJson;

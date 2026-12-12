@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Events } from "@wailsio/runtime";
 import { toast } from "sonner";
@@ -11,13 +11,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AutomationInterruptedNotice, AutomationStatusLine } from "@/components/automation-gate";
+import { Private } from "@/components/privacy";
+import { estimateFeeCents, feeSamples } from "@/lib/fee-preview";
+import type * as parser from "../../bindings/mpesa-analyzer/internal/parser/models";
 import { useAutomationAvailable } from "@/hooks/use-automation-available";
+import { isQuickEntryInFlight } from "@/lib/automation-status";
 import AmountField from "@/components/amount-field";
 import FavouriteStar from "@/components/favourite-star";
 import FavouritesRow from "@/components/favourites-row";
 import FavouritesSheet from "@/components/favourites-sheet";
 import { cn } from "@/lib/utils";
-import { formatAmountInput, formatPhoneInput } from "@/lib/format";
+import { formatAmountInput, formatMoney, formatPhoneInput } from "@/lib/format";
 import {
   formatFavouritePhone,
   isActiveFavourite,
@@ -50,9 +54,18 @@ const TABS: { id: SendKind; label: string; icon: typeof SendIcon }[] = [
  * simKey pins the dial to the active wallet's SIM so the phone does not
  * show its call-SIM chooser; null lets the native bridge pick a line.
  */
-export default function Send({ simKey }: { simKey?: string | null }) {
+export default function Send({
+  simKey,
+  transactions = [],
+  balanceCents,
+}: {
+  simKey?: string | null;
+  transactions?: parser.Transaction[];
+  balanceCents?: number | null;
+}) {
   const location = useLocation();
   const paramTab = new URLSearchParams(location.search).get("tab");
+  const paramPhone = new URLSearchParams(location.search).get("phone");
   const [tab, setTab] = useState<SendKind>(
     paramTab === "pochi" ? "pochi" : "send",
   );
@@ -60,13 +73,15 @@ export default function Send({ simKey }: { simKey?: string | null }) {
   const [amount, setAmount] = useState("");
   const [touched, setTouched] = useState(false);
   const [favOpen, setFavOpen] = useState(false);
+  const [favEditId, setFavEditId] = useState<string | null>(null);
   // Clearing is safe only for the payment just made, not a random receipt
   // hours later.
   const startedAt = useRef(0);
 
   useEffect(() => {
     if (paramTab === "pochi" || paramTab === "send") setTab(paramTab);
-  }, [location.key, location.search, paramTab]);
+    if (paramPhone) setPhone(formatPhoneInput(paramPhone));
+  }, [location.key, location.search, paramTab, paramPhone]);
 
   useEffect(() => {
     const onTransaction = () => {
@@ -89,12 +104,12 @@ export default function Send({ simKey }: { simKey?: string | null }) {
   const phoneOk = normalizePhone(phone) !== "";
   const amountOk = isValidAmount(amount);
   const valid = phoneOk && amountOk;
-  const busy =
-    qe.status === "starting" ||
-    qe.status === "step" ||
-    qe.status === "awaiting-pin" ||
-    qe.status === "awaiting-confirm";
+  const busy = isQuickEntryInFlight(qe.status);
   const interrupted = qe.status === "interrupted" || qe.status === "aborted";
+  const samples = useMemo(() => feeSamples(transactions), [transactions]);
+  const amountCents = Number(amount.replace(/\D/g, "")) * 100;
+  const feeCents = amountOk ? estimateFeeCents(samples, amountCents) : null;
+
   const favouriteSaved =
     phoneOk &&
     fav.favourites.some((f) => normalizePhone(f.phone) === normalizePhone(phone));
@@ -190,6 +205,10 @@ export default function Send({ simKey }: { simKey?: string | null }) {
             vibrateIfEnabled(8);
             setPhone(formatPhoneInput(f.phone));
           },
+          onEdit: () => {
+            setFavEditId(f.id);
+            setFavOpen(true);
+          },
         }))}
         onManage={() => setFavOpen(true)}
       />
@@ -251,6 +270,31 @@ export default function Send({ simKey }: { simKey?: string | null }) {
         }
       />
 
+      {balanceCents != null && (
+        <Private label="Tap to reveal balance">
+          <p className="text-[13px] text-muted-foreground">
+            Balance{" "}
+            <span className="font-medium text-foreground tabular-nums">
+              {formatMoney(balanceCents)}
+            </span>
+          </p>
+        </Private>
+      )}
+
+      {feeCents != null && (
+        <p className="text-[13px] text-muted-foreground">
+          Est. fee{" "}
+          <span className="font-medium text-foreground tabular-nums">
+            {formatMoney(feeCents)}
+          </span>{" "}
+          · total{" "}
+          <span className="font-medium text-foreground tabular-nums">
+            {formatMoney(amountCents + feeCents)}
+          </span>{" "}
+          (from your recent sends)
+        </p>
+      )}
+
       {interrupted ? (
         <AutomationInterruptedNotice
           code={qe.code ?? undefined}
@@ -278,12 +322,16 @@ export default function Send({ simKey }: { simKey?: string | null }) {
 
       <FavouritesSheet
         open={favOpen}
-        onOpenChange={setFavOpen}
+        onOpenChange={(open) => {
+          setFavOpen(open);
+          if (!open) setFavEditId(null);
+        }}
         title={
           tab === "send" ? "Send Money favourites" : "Pochi favourites"
         }
         favourites={fav.favourites}
         loading={fav.loading}
+        autoEditId={favEditId}
         picking={fav.picking}
         canPick={fav.canPick}
         defaultPhone={phoneOk ? normalizePhone(phone) : ""}

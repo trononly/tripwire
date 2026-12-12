@@ -69,6 +69,33 @@ public class MpesaUssdService extends AccessibilityService {
         // The phone app says this while the gateway is still replying.
         "code running", "ussd code running"
     };
+    private static final String[] SUCCESS_WORDS = {
+        "thank you for using m-pesa",
+        "thank you for using mpesa",
+        "transaction successful",
+        "transaction was successful",
+        "you have sent",
+        "has been sent",
+        "successfully sent",
+        "sent successfully",
+        "new m-pesa balance",
+        "new mpesa balance"
+    };
+    private static final String[] CANCELLED_WORDS = {
+        "request cancelled", "request canceled",
+        "transaction cancelled", "transaction canceled",
+        "you cancelled", "you canceled",
+        "cancelled by user", "canceled by user"
+    };
+    private static final String[] FAILURE_WORDS = {
+        "insufficient", "not enough", "you do not have enough",
+        "transaction failed", "request failed", "failed. please",
+        "not successful", "unsuccessful",
+        "declined", "invalid pin", "wrong pin", "incorrect pin",
+        "invalid amount", "invalid phone", "invalid number",
+        "unable to process", "cannot be processed",
+        "exceeded", "limit reached", "try again later"
+    };
     /** Distinct unknown prompts in a row before giving up. */
     private static final int ABORT_AFTER_UNKNOWN = 4;
     /** Minimum gap between two performed actions. */
@@ -85,6 +112,7 @@ public class MpesaUssdService extends AccessibilityService {
      * event-count-based) so polling cannot trigger a premature re-send.
      */
     private static final long RETRY_AFTER_MS = 4000;
+    private static final long DIALOG_GONE_GRACE_MS = 2000;
 
     private static final Object LOCK = new Object();
     private static volatile UssdSession armed = null;
@@ -109,6 +137,9 @@ public class MpesaUssdService extends AccessibilityService {
     private int lastRetriedStep = -1;
     private long lastActionAt = 0;
     private boolean pinAnnounced = false;
+    private boolean confirmAnnounced = false;
+    private boolean sawPhoneDialog = false;
+    private long dialogGoneAt = 0;
 
     private final Handler pollHandler = new Handler(Looper.getMainLooper());
     private boolean polling = false;
@@ -354,9 +385,13 @@ public class MpesaUssdService extends AccessibilityService {
             lastRetriedStep = -1;
             lastActionAt = 0;
             pinAnnounced = false;
+            confirmAnnounced = false;
+            sawPhoneDialog = false;
+            dialogGoneAt = 0;
         }
         AccessibilityNodeInfo root = findPhoneRoot();
         if (root == null) {
+            noteDialogGone(session);
             if (DEBUG) Log.d(TAG, "no phone window in " + describeWindows());
             return;
         }
@@ -365,9 +400,12 @@ public class MpesaUssdService extends AccessibilityService {
             String pkg = pkgSeq != null ? pkgSeq.toString() : "";
             // Never touch our own UI (or anything that is not the phone app).
             if (pkg.equals(getPackageName()) || !isPhonePackage(pkg)) {
+                noteDialogGone(session);
                 if (DEBUG) Log.d(TAG, "ignoring package=" + pkg);
                 return;
             }
+            sawPhoneDialog = true;
+            dialogGoneAt = 0;
 
             String prompt = collectText(root, new StringBuilder(), 0);
             if (prompt.isEmpty()) {
@@ -381,14 +419,8 @@ public class MpesaUssdService extends AccessibilityService {
                 Log.d(TAG, "prompt pkg=" + pkg + " text=" + flat);
             }
 
-            // Dialog still loading (spinner / "please wait", common on weak
-            // networks): wait for the real prompt. Not an error, and not an
-            // unknown prompt - leave the streak alone.
-            if (isLoading(norm, root)) return;
-
-            // PIN screen: stop. Stay armed for the post-PIN confirmation
-            // prompt, take no action, scrape nothing.
-            if (isPinPrompt(norm, root)) {
+            PromptKind kind = classify(norm, root);
+            if (kind == PromptKind.PIN) {
                 if (!pinAnnounced) {
                     pinAnnounced = true;
                     emit("awaiting-pin", session, null);
@@ -396,6 +428,28 @@ public class MpesaUssdService extends AccessibilityService {
                 }
                 return;
             }
+
+            if (kind == PromptKind.COMPLETE
+                    || kind == PromptKind.CANCELLED
+                    || kind == PromptKind.FAILED) {
+                String outcome = kind == PromptKind.COMPLETE ? "complete"
+                        : kind == PromptKind.CANCELLED ? "payment-cancelled"
+                        : "payment-failed";
+                disarm();
+                if ("complete".equals(outcome)) {
+                    emit("complete", session, null);
+                    Log.i(TAG, "USSD confirmed the payment");
+                } else {
+                    String reason = "payment-cancelled".equals(outcome)
+                            ? "the request was cancelled"
+                            : "M-Pesa rejected the request";
+                    emit("aborted", session, reason, outcome);
+                    Log.i(TAG, "USSD ended the payment: " + outcome);
+                }
+                return;
+            }
+
+            if (kind == PromptKind.LOADING) return;
 
             if (session.stepIndex >= session.steps.size()) return;
             UssdSession.Step step = session.steps.get(session.stepIndex);
@@ -427,9 +481,11 @@ public class MpesaUssdService extends AccessibilityService {
                 // unless they explicitly opted into auto-confirm. Leave the
                 // dialog on screen and hand control back.
                 if (step.confirm && !session.confirmAfterPin) {
-                    disarm();
-                    emit("awaiting-confirm", session, null);
-                    Log.i(TAG, "confirmation left to user");
+                    if (!confirmAnnounced) {
+                        confirmAnnounced = true;
+                        emit("awaiting-confirm", session, null);
+                        Log.i(TAG, "confirmation left to user");
+                    }
                     return;
                 }
                 if (doStep(root, step.input)) {
@@ -464,6 +520,28 @@ public class MpesaUssdService extends AccessibilityService {
         } finally {
             root.recycle();
         }
+    }
+
+    private void noteDialogGone(UssdSession session) {
+        if (!sawPhoneDialog) return;
+        long now = System.currentTimeMillis();
+        if (dialogGoneAt == 0) {
+            dialogGoneAt = now;
+            return;
+        }
+        if (now - dialogGoneAt < DIALOG_GONE_GRACE_MS) return;
+        disarm();
+        if (pinAnnounced || confirmAnnounced) {
+            emit("aborted", session,
+                    "the M-Pesa result is still pending",
+                    "receipt-pending");
+            Log.i(TAG, "USSD dialog closed after the PIN; waiting for the SMS");
+            return;
+        }
+        emit("aborted", session,
+                "the M-Pesa dialog closed before a result was shown",
+                "outcome-unknown");
+        Log.i(TAG, "USSD dialog closed without a result");
     }
 
     /**
@@ -538,6 +616,36 @@ public class MpesaUssdService extends AccessibilityService {
             if (normPrompt.contains(kw)) return true;
         }
         return false;
+    }
+
+    private enum PromptKind { PIN, COMPLETE, CANCELLED, FAILED, LOADING, MENU }
+
+    private static PromptKind classify(String normPrompt,
+            AccessibilityNodeInfo root) {
+        // This must be checked before the loading words: on some routes the dialog says
+        // "Please wait to enter your MPESA PIN", which is a PIN prompt,
+        // not a spinner, and treating it as loading left the PIN
+        // unannounced until the session expired.
+        if (isPinPrompt(normPrompt, root)) return PromptKind.PIN;
+        String outcome = terminalOutcome(normPrompt);
+        if ("complete".equals(outcome)) return PromptKind.COMPLETE;
+        if ("payment-cancelled".equals(outcome)) return PromptKind.CANCELLED;
+        if ("payment-failed".equals(outcome)) return PromptKind.FAILED;
+        if (isLoading(normPrompt, root)) return PromptKind.LOADING;
+        return PromptKind.MENU;
+    }
+
+    private static String terminalOutcome(String normPrompt) {
+        for (String w : SUCCESS_WORDS) {
+            if (normPrompt.contains(w)) return "complete";
+        }
+        for (String w : CANCELLED_WORDS) {
+            if (normPrompt.contains(w)) return "payment-cancelled";
+        }
+        for (String w : FAILURE_WORDS) {
+            if (normPrompt.contains(w)) return "payment-failed";
+        }
+        return null;
     }
 
     /** PIN indicators in text, or a password-style input field. */

@@ -1,5 +1,5 @@
 import { useTheme } from "next-themes";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -11,11 +11,10 @@ import {
   useReduceMotionEnabled,
 } from "@/lib/motion-settings";
 import { setPrivacyMode, usePrivacyMode } from "@/lib/privacy-mode";
+import { setAppLock, useAppLock } from "@/lib/app-lock";
+import { authenticateWithBiometrics } from "@/lib/biometric";
+import { removeAppStorage } from "@/lib/app-reset";
 import { SMS_AUTO_PAUSED_KEY } from "@/lib/sms-state";
-import {
-  setAutoConfirmEnabled,
-  useAutoConfirmEnabled,
-} from "@/lib/payment-settings";
 import { cn } from "@/lib/utils";
 import {
   isSelectableWallet,
@@ -35,7 +34,6 @@ import {
   ussdAutomationEnabled,
   type SmsPermissions,
 } from "@/lib/sms-bridge";
-import { SODA_URL, openExternalUrl } from "@/lib/external-url";
 import type * as store from "../../bindings/mpesa-analyzer/internal/store/models";
 import type { Updater } from "@/hooks/use-updater";
 import { ChangelogButton } from "@/components/changelog-dialog";
@@ -157,12 +155,73 @@ function MotionRows() {
 /** Privacy Mode: blurs every balance figure behind a tap-to-reveal veil. */
 function PrivacyRow() {
   const on = usePrivacyMode();
+  const [checking, setChecking] = useState(false);
+
+  async function change(next: boolean) {
+    if (next) {
+      setPrivacyMode(true);
+      return;
+    }
+    setChecking(true);
+    const ok = await authenticateWithBiometrics("Turn off Privacy mode");
+    setChecking(false);
+    if (!ok) {
+      toast.error("Authentication failed. Privacy mode stays on.");
+      return;
+    }
+    setPrivacyMode(false);
+  }
+
   return (
     <SettingRow label="Privacy mode" sub="Blurs balances until you tap them.">
       <Switch
         checked={on}
-        onCheckedChange={(next) => setPrivacyMode(next)}
+        onCheckedChange={(next) => void change(next)}
+        disabled={checking}
         label="Privacy mode"
+      />
+    </SettingRow>
+  );
+}
+
+function AppLockRow() {
+  const on = useAppLock();
+  const [checking, setChecking] = useState(false);
+
+  async function change(next: boolean) {
+    if (checking) return;
+    setChecking(true);
+    const result = await setAppLock(next);
+    setChecking(false);
+    if (!result.ok) {
+      if (result.unavailable) {
+        toast.error(
+          "Set up a fingerprint or screen lock on this phone first.",
+        );
+      } else if (next) {
+        toast.error("Authentication failed. App lock stays off.");
+      } else {
+        toast.error("Authentication failed. App lock stays on.");
+      }
+      return;
+    }
+    toast.success(
+      next
+        ? "App lock is on. Tripwire asks for your fingerprint when it opens."
+        : "App lock is off.",
+    );
+  }
+
+  return (
+    <SettingRow
+      label="App lock"
+      sub="Requires your fingerprint or screen lock when Tripwire opens."
+    >
+      <Switch
+        checked={on}
+        onCheckedChange={(next) => void change(next)}
+        disabled={checking}
+        label="App lock"
       />
     </SettingRow>
   );
@@ -283,7 +342,7 @@ export default function Settings({
   updater: Updater;
 }) {
   const debug = useDevMode();
-  const autoConfirm = useAutoConfirmEnabled();
+  const navigate = useNavigate();
   const smsRecords = statements.filter((s) => s.source === "sms");
   const statementRecords = statements.filter((s) => s.source !== "sms");
   // Opening Settings re-resolves carrier names for wallets imported
@@ -326,6 +385,7 @@ export default function Settings({
           </SettingRow>
           <MotionRows />
           <PrivacyRow />
+          {isAndroid && <AppLockRow />}
         </CardContent>
       </Card>
 
@@ -350,13 +410,6 @@ export default function Settings({
                 </Link>
               </SettingRow>
             )}
-            <SettingRow label="Auto-confirm after PIN">
-              <Switch
-                checked={autoConfirm}
-                onCheckedChange={setAutoConfirmEnabled}
-                label="Auto-confirm after PIN"
-              />
-            </SettingRow>
             <SettingRow label="App updates" sub={updatesSub}>
               <Button
                 variant="outline"
@@ -552,7 +605,7 @@ export default function Settings({
         Tripwire is free and open source, and if it saves you money you can{" "}
         <button
           type="button"
-          onClick={() => openExternalUrl(SODA_URL)}
+          onClick={() => navigate("/send?phone=0796881192")}
           className="underline underline-offset-2 transition-colors hover:text-foreground"
         >
           buy me a soda
@@ -580,14 +633,7 @@ function ResetSetting() {
       // launch drain would merge them into the fresh store on reload.
       drainPendingSms();
       try {
-        const keys: string[] = [];
-        for (let i = 0; i < localStorage.length; i += 1) {
-          const key = localStorage.key(i);
-          if (key && (key.startsWith("mpesa-analyzer.") || key === "theme")) {
-            keys.push(key);
-          }
-        }
-        keys.forEach((key) => localStorage.removeItem(key));
+        removeAppStorage();
         // Android does not let an app revoke its own runtime permissions.
         // The reset still gives an empty app: automatic full-inbox reads
         // stay paused until the user taps Import SMS, so the phone's old

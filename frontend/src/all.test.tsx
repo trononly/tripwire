@@ -2,11 +2,11 @@
 // is small (pure lib functions plus one component render), and a single
 // file keeps the whole contract visible without hunting across folders.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 import { Browser } from "@wailsio/runtime";
-import { TransactionList, formatAmount } from "@/components/transaction-list";
+import { TransactionList, foldFeeRows, formatAmount } from "@/components/transaction-list";
 import type { Group } from "@/components/transaction-list";
 import { typeStyle } from "@/lib/transaction-types";
 import {
@@ -22,7 +22,7 @@ import {
 	canStartQuickEntry,
 	batteryRiskReasons,
 	formatAutomationDiagnostics,
-	interruptedCopy,
+	outcomeCopy,
 	isInterruptionCode,
 	isXiaomiLike,
 } from "@/lib/automation-status";
@@ -118,6 +118,19 @@ import {
 	setPrivacyMode,
 	togglePrivacyMode,
 } from "@/lib/privacy-mode";
+import {
+	APP_LOCK_GRACE_MS,
+	APP_LOCK_KEY,
+	createLockController,
+	getAppLockEnabled,
+	setAppLock,
+	setAppLockEnabled,
+} from "@/lib/app-lock";
+import {
+	ONBOARDING_PREFIX,
+	clearAllExceptOnboarding,
+	removeAppStorage,
+} from "@/lib/app-reset";
 import { dayEndMs, dayStartMs, filterSmsResults } from "@/lib/sms-filter";
 import {
 	budgetPercent,
@@ -129,6 +142,8 @@ import {
 	summarizeBudgets,
 } from "@/lib/category-budgets";
 import type * as categoryModels from "../bindings/mpesa-analyzer/internal/categories/models";
+import type * as parser from "../bindings/mpesa-analyzer/internal/parser/models";
+import { estimateFeeCents, feeSamples } from "@/lib/fee-preview";
 
 // Keep every other import of the Wails runtime intact; only the browser
 // opener is a spy so external-url stays testable off-device.
@@ -147,6 +162,10 @@ vi.stubGlobal("localStorage", {
 		store.delete(k);
 	},
 	clear: () => store.clear(),
+	get length() {
+		return store.size;
+	},
+	key: (i: number) => Array.from(store.keys())[i] ?? null,
 });
 
 beforeEach(() => {
@@ -1055,45 +1074,64 @@ describe("FavouritesRow", () => {
 		fireEvent.click(chip);
 		expect(onPick).toHaveBeenCalledOnce();
 	});
+
+	it("opens the editor when a chip is held, without picking it", () => {
+		vi.useFakeTimers();
+		try {
+			const onPick = vi.fn();
+			const onEdit = vi.fn();
+			render(
+				<FavouritesRow
+					items={[
+						{
+							id: "f1",
+							name: "Mama Jane",
+							onPick,
+							onEdit,
+						},
+					]}
+					onManage={vi.fn()}
+				/>,
+			);
+			const chip = screen.getByRole("button", { name: /mama jane/i });
+			fireEvent.touchStart(chip, {
+				touches: [{ clientX: 10, clientY: 10 }],
+			});
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			expect(onEdit).toHaveBeenCalledOnce();
+			fireEvent.touchEnd(chip, { changedTouches: [] });
+			expect(onPick).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reaches the editor from a right-click on desktop", () => {
+		const onEdit = vi.fn();
+		render(
+			<FavouritesRow
+				items={[
+					{
+						id: "f1",
+						name: "Mama Jane",
+						onPick: vi.fn(),
+						onEdit,
+					},
+				]}
+				onManage={vi.fn()}
+			/>,
+		);
+		fireEvent.contextMenu(
+			screen.getByRole("button", { name: /mama jane/i }),
+		);
+		expect(onEdit).toHaveBeenCalledOnce();
+	});
 });
 
 describe("FavouritesList", () => {
-	it("reorders with the keyboard drag handle and persists the full id order", async () => {
-		const onReorder = vi.fn().mockResolvedValue(true);
-		render(
-			<FavouritesList
-				items={[
-					{ id: "a", name: "Alice" },
-					{ id: "b", name: "Bob" },
-				]}
-				onRename={vi.fn()}
-				onRemove={vi.fn()}
-				onReorder={onReorder}
-			/>,
-		);
-		fireEvent.click(screen.getByRole("button", { name: /^reorder$/i }));
-		fireEvent.keyDown(
-			screen.getByRole("button", { name: /reorder alice/i }),
-			{ key: "ArrowDown" },
-		);
-		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
-	});
-
-	it("reorders by dragging the grip", async () => {
-		const onReorder = vi.fn().mockResolvedValue(true);
-		render(
-			<FavouritesList
-				items={[
-					{ id: "a", name: "Alice" },
-					{ id: "b", name: "Bob" },
-				]}
-				onRename={vi.fn()}
-				onRemove={vi.fn()}
-				onReorder={onReorder}
-			/>,
-		);
-		fireEvent.click(screen.getByRole("button", { name: /^reorder$/i }));
-
+	function mockRowRects() {
 		screen.getAllByRole("listitem").forEach((row, index) => {
 			vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
 				top: index * 48,
@@ -1107,13 +1145,194 @@ describe("FavouritesList", () => {
 				toJSON: () => ({}),
 			} as DOMRect);
 		});
+	}
 
-		const grip = screen.getByRole("button", { name: /reorder alice/i });
-		fireEvent.pointerDown(grip, { pointerId: 7, button: 0, clientY: 24 });
-		fireEvent.pointerMove(grip, { pointerId: 7, clientY: 72 });
-		fireEvent.pointerUp(grip, { pointerId: 7, clientY: 72 });
+	it("has no reorder mode button and no always-visible row actions", () => {
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={vi.fn()}
+			/>,
+		);
+		expect(
+			screen.queryByRole("button", { name: /^reorder$/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /^done$/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /rename alice/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /remove alice/i }),
+		).not.toBeInTheDocument();
+	});
 
+	it("reorders with the keyboard on a focused row and persists the full id order", async () => {
+		const onReorder = vi.fn().mockResolvedValue(true);
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={onReorder}
+			/>,
+		);
+		fireEvent.keyDown(
+			screen.getByRole("listitem", { name: /alice/i }),
+			{ key: "ArrowDown" },
+		);
 		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
+	});
+
+	it("opens the inline editor after a long press without moving", () => {
+		vi.useFakeTimers();
+		try {
+			render(
+				<FavouritesList
+					items={[
+						{ id: "a", name: "Alice" },
+						{ id: "b", name: "Bob" },
+					]}
+					onRename={vi.fn()}
+					onRemove={vi.fn()}
+					onReorder={vi.fn()}
+				/>,
+			);
+			mockRowRects();
+			const row = screen.getByRole("listitem", { name: /alice/i });
+			fireEvent.pointerDown(row, {
+				pointerId: 7,
+				button: 0,
+				clientY: 24,
+				pointerType: "touch",
+			});
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			fireEvent.pointerUp(row, {
+				pointerId: 7,
+				button: 0,
+				clientY: 24,
+				pointerType: "touch",
+			});
+			expect(
+				screen.getByRole("textbox", { name: /rename alice/i }),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: /remove alice/i }),
+			).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("autosaves the new order when a held row is dropped", async () => {
+		vi.useFakeTimers();
+		try {
+			const onReorder = vi.fn().mockResolvedValue(true);
+			render(
+				<FavouritesList
+					items={[
+						{ id: "a", name: "Alice" },
+						{ id: "b", name: "Bob" },
+					]}
+					onRename={vi.fn()}
+					onRemove={vi.fn()}
+					onReorder={onReorder}
+				/>,
+			);
+			mockRowRects();
+			const row = screen.getByRole("listitem", { name: /alice/i });
+			fireEvent.pointerDown(row, {
+				pointerId: 7,
+				button: 0,
+				clientY: 24,
+				pointerType: "touch",
+			});
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			fireEvent.pointerMove(row, {
+				pointerId: 7,
+				clientY: 72,
+				pointerType: "touch",
+			});
+			fireEvent.pointerUp(row, {
+				pointerId: 7,
+				clientY: 72,
+				pointerType: "touch",
+			});
+			expect(onReorder).toHaveBeenCalledWith(["b", "a"]);
+			await act(async () => {
+				await Promise.resolve();
+			});
+			expect(
+				screen.queryByRole("button", { name: /^save/i }),
+			).not.toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("lets desktop drag a row without waiting for a hold", async () => {
+		const onReorder = vi.fn().mockResolvedValue(true);
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={onReorder}
+			/>,
+		);
+		mockRowRects();
+		const row = screen.getByRole("listitem", { name: /alice/i });
+		fireEvent.pointerDown(row, {
+			pointerId: 7,
+			button: 0,
+			clientY: 24,
+			pointerType: "mouse",
+		});
+		fireEvent.pointerMove(row, {
+			pointerId: 7,
+			clientY: 72,
+			pointerType: "mouse",
+		});
+		fireEvent.pointerUp(row, {
+			pointerId: 7,
+			clientY: 72,
+			pointerType: "mouse",
+		});
+		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
+	});
+
+	it("opens a focused row in edit mode when a chip was held", async () => {
+		render(
+			<FavouritesList
+				items={[
+					{ id: "a", name: "Alice" },
+					{ id: "b", name: "Bob" },
+				]}
+				autoEditId="b"
+				onRename={vi.fn()}
+				onRemove={vi.fn()}
+				onReorder={vi.fn()}
+			/>,
+		);
+		expect(
+			await screen.findByRole("textbox", { name: /rename bob/i }),
+		).toBeInTheDocument();
 	});
 
 	it("does not persist an order the backend rejects", async () => {
@@ -1129,17 +1348,16 @@ describe("FavouritesList", () => {
 				onReorder={onReorder}
 			/>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /^reorder$/i }));
 		fireEvent.keyDown(
-			screen.getByRole("button", { name: /reorder alice/i }),
+			screen.getByRole("listitem", { name: /alice/i }),
 			{ key: "ArrowDown" },
 		);
 		await waitFor(() => expect(onReorder).toHaveBeenCalledWith(["b", "a"]));
 		// The visual order snaps back to the props when persistence fails.
 		await waitFor(() =>
 			expect(
-				screen.getAllByRole("button", { name: /^Reorder / })[0],
-			).toHaveAccessibleName("Reorder Alice"),
+				screen.getAllByRole("listitem")[0],
+			).toHaveAccessibleName(/alice/i),
 		);
 	});
 });
@@ -1542,6 +1760,183 @@ describe("privacy mode", () => {
 	});
 });
 
+describe("fee preview from history", () => {
+	function tx(
+		id: string,
+		minute: string,
+		amount: number,
+		description = "Shop",
+		type = "send_money",
+	) {
+		return {
+			id,
+			date: `2026-12-01 ${minute}:00`,
+			description,
+			amount,
+			balance: 0,
+			status: "",
+			type,
+		} as unknown as parser.Transaction;
+	}
+
+	it("pairs a charge row with the same-minute transfer", () => {
+		const samples = feeSamples([
+			tx("FEE1", "19:59", -700, "Transfer Charge"),
+			tx("TX1", "19:59", -22000),
+			tx("TX2", "10:00", -50000),
+		]);
+		expect(samples).toEqual([{ amountCents: 22000, feeCents: 700 }]);
+		expect(estimateFeeCents(samples, 22000)).toBe(700);
+		expect(estimateFeeCents(samples, 30000)).toBe(700);
+		expect(estimateFeeCents(samples, 10000)).toBe(700);
+		expect(estimateFeeCents([], 22000)).toBeNull();
+		expect(estimateFeeCents(samples, 0)).toBeNull();
+	});
+
+	it("folds a fee row into its parent transaction", () => {
+		const rows = foldFeeRows([
+			tx("FEE1", "19:59", -700, "Transfer Charge", "fees"),
+			tx("TX1", "19:59", -22000),
+			tx("TX2", "10:00", -50000),
+		] as never);
+		expect(rows).toEqual([
+			{ tx: expect.objectContaining({ id: "TX1" }), feeCents: 700 },
+			{ tx: expect.objectContaining({ id: "TX2" }), feeCents: undefined },
+		]);
+	});
+});
+
+describe("app lock", () => {
+	it("defaults off and round-trips through localStorage", () => {
+		expect(getAppLockEnabled()).toBe(false);
+		setAppLockEnabled(true);
+		expect(getAppLockEnabled()).toBe(true);
+		expect(store.get(APP_LOCK_KEY)).toBe("1");
+		setAppLockEnabled(false);
+		expect(getAppLockEnabled()).toBe(false);
+		expect(store.get(APP_LOCK_KEY)).toBe("0");
+	});
+
+	it("locks on launch only when the setting is on", () => {
+		const locked = createLockController({ enabled: () => true });
+		const open = createLockController({ enabled: () => false });
+		expect(locked.isLocked()).toBe(true);
+		expect(open.isLocked()).toBe(false);
+	});
+
+	it("stays locked until the owner authenticates", async () => {
+		const deny = createLockController({
+			enabled: () => true,
+			authenticate: async () => false,
+		});
+		expect(await deny.unlock()).toBe(false);
+		expect(deny.isLocked()).toBe(true);
+
+		const allow = createLockController({
+			enabled: () => true,
+			authenticate: async () => true,
+		});
+		expect(await allow.unlock()).toBe(true);
+		expect(allow.isLocked()).toBe(false);
+	});
+
+	it("re-locks only after more than the 30s grace period", async () => {
+		const lock = createLockController({
+			enabled: () => true,
+			authenticate: async () => true,
+		});
+		await lock.unlock();
+
+		lock.recordHidden(1_000);
+		expect(lock.recordVisible(1_000 + APP_LOCK_GRACE_MS)).toBe(false);
+		expect(lock.isLocked()).toBe(false);
+
+		lock.recordHidden(40_000);
+		expect(lock.recordVisible(40_000 + APP_LOCK_GRACE_MS + 1)).toBe(true);
+		expect(lock.isLocked()).toBe(true);
+	});
+
+	it("does not lock on resume when the setting is off", () => {
+		const lock = createLockController({ enabled: () => false });
+		lock.recordHidden(1_000);
+		expect(lock.recordVisible(1_000 + APP_LOCK_GRACE_MS + 1)).toBe(false);
+		expect(lock.isLocked()).toBe(false);
+	});
+
+	it("ignores a pause event delivered after the resume", () => {
+		const lock = createLockController({ enabled: () => true });
+		lock.recordVisible(10_000);
+		lock.recordHidden(9_000);
+		expect(lock.recordVisible(11_000)).toBe(false);
+		expect(lock.isLocked()).toBe(true);
+	});
+
+	it("needs authentication to turn the lock on or off", async () => {
+		setAppLockEnabled(false);
+
+		const unavailable = await setAppLock(true, async () => ({
+			ok: false,
+			error: "no biometrics or device credential enrolled",
+		}));
+		expect(unavailable.ok).toBe(false);
+		expect(unavailable.unavailable).toBe(true);
+		expect(getAppLockEnabled()).toBe(false);
+
+		const cancelled = await setAppLock(true, async () => ({
+			ok: false,
+			error: "Canceled",
+		}));
+		expect(cancelled.ok).toBe(false);
+		expect(cancelled.unavailable).toBe(false);
+		expect(getAppLockEnabled()).toBe(false);
+
+		expect((await setAppLock(true, async () => ({ ok: true }))).ok).toBe(true);
+		expect(getAppLockEnabled()).toBe(true);
+
+		expect((await setAppLock(false, async () => ({ ok: false }))).ok).toBe(
+			false,
+		);
+		expect(getAppLockEnabled()).toBe(true);
+
+		expect((await setAppLock(false, async () => ({ ok: true }))).ok).toBe(true);
+		expect(getAppLockEnabled()).toBe(false);
+	});
+});
+
+describe("app reset", () => {
+	it("keeps onboarding progress but clears app settings", () => {
+		localStorage.setItem(`${ONBOARDING_PREFIX}done`, "1");
+		localStorage.setItem(`${ONBOARDING_PREFIX}seen`, "[]");
+		localStorage.setItem(PRIVACY_MODE_KEY, "1");
+		localStorage.setItem("theme", "dark");
+		localStorage.setItem("unrelated", "keep");
+
+		removeAppStorage();
+
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}done`)).toBe("1");
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}seen`)).toBe("[]");
+		expect(localStorage.getItem(PRIVACY_MODE_KEY)).toBeNull();
+		expect(localStorage.getItem("theme")).toBeNull();
+		expect(localStorage.getItem("unrelated")).toBe("keep");
+	});
+
+	it("debug reset wipes everything except onboarding", () => {
+		localStorage.setItem(`${ONBOARDING_PREFIX}done`, "1");
+		localStorage.setItem(`${ONBOARDING_PREFIX}seen`, "[]");
+		localStorage.setItem(PRIVACY_MODE_KEY, "1");
+		localStorage.setItem("theme", "dark");
+		localStorage.setItem("unrelated", "gone");
+
+		clearAllExceptOnboarding();
+
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}done`)).toBe("1");
+		expect(localStorage.getItem(`${ONBOARDING_PREFIX}seen`)).toBe("[]");
+		expect(localStorage.getItem(PRIVACY_MODE_KEY)).toBeNull();
+		expect(localStorage.getItem("theme")).toBeNull();
+		expect(localStorage.getItem("unrelated")).toBeNull();
+	});
+});
+
 describe("sms result filtering", () => {
 	const noon = (y: number, month: number, d: number) =>
 		new Date(y, month - 1, d, 12, 0, 0, 0).getTime();
@@ -1910,12 +2305,20 @@ describe("automation status", () => {
 		expect(isInterruptionCode(undefined)).toBe(false);
 	});
 
-	it("uses safety copy that never claims the payment failed", () => {
-		const copy = interruptedCopy("accessibility-disconnected");
+	it("uses safety copy for interrupted and confirmed outcomes", () => {
+		const copy = outcomeCopy("accessibility-disconnected");
 		expect(copy.title).toBe("Automation was interrupted");
 		expect(copy.body).toMatch(/Check your M-Pesa transaction status/);
 		expect(copy.body.toLowerCase()).not.toContain("uiautomation");
 		expect(copy.body.toLowerCase()).not.toContain("t3");
+
+		const cancelled = outcomeCopy("payment-cancelled");
+		expect(cancelled.title).toBe("Payment cancelled");
+		expect(cancelled.body).toMatch(/no money was sent/i);
+
+		const failed = outcomeCopy("payment-failed");
+		expect(failed.title).toBe("Payment failed");
+		expect(failed.body).toMatch(/no money was sent/i);
 	});
 
 	it("flags battery restrictions and adds HyperOS steps only there", () => {

@@ -3,19 +3,15 @@ import {
 	useRef,
 	useState,
 	type CSSProperties,
+	type KeyboardEvent,
 	type PointerEvent,
 } from "react";
-import {
-	Check,
-	GripVertical,
-	Pencil,
-	Trash2,
-	X,
-} from "lucide-react";
+import { Check, GripVertical, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { favouriteInitials, moveItem } from "@/lib/favourites";
+import { CANCEL_PX, HOLD_MS, startsOnControl } from "@/hooks/use-long-press";
 import { vibrateIfEnabled } from "@/lib/motion-settings";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +25,7 @@ export interface FavouritesListItem {
 export interface FavouritesListProps {
 	items: FavouritesListItem[];
 	loading?: boolean;
+	autoEditId?: string | null;
 	onRename: (id: string, name: string) => Promise<boolean>;
 	onRemove: (id: string) => Promise<boolean>;
 	onReorder: (ids: string[]) => Promise<boolean>;
@@ -46,33 +43,90 @@ interface DragState {
 	centers: number[];
 }
 
-/**
- * The saved list shared by the Send and Lipa sheets: rename, remove, and a
- * drag-to-reorder mode. The grip is deliberately a separate hit target with
- * `touch-action: none`, so the sheet still scrolls when the user drags
- * anywhere else. Arrow keys on the grip move an item for keyboard users.
- */
+interface HoldState {
+	id: string;
+	index: number;
+	pointerId: number;
+	startX: number;
+	startY: number;
+	startCenter: number;
+	height: number;
+	centers: number[];
+	phase: "holding" | "armed" | "dragging";
+	timer: number | null;
+}
+
+const MOUSE_DRAG_PX = 6;
+const DRAG_START_PX = 4;
+
 export function FavouritesList({
 	items,
 	loading = false,
+	autoEditId,
 	onRename,
 	onRemove,
 	onReorder,
 }: FavouritesListProps) {
 	const [order, setOrder] = useState(items);
-	const [reordering, setReordering] = useState(false);
 	const [savingOrder, setSavingOrder] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editName, setEditName] = useState("");
 	const [confirmId, setConfirmId] = useState<string | null>(null);
 	const [removingId, setRemovingId] = useState<string | null>(null);
 	const [drag, setDrag] = useState<DragState | null>(null);
+	const [armedId, setArmedId] = useState<string | null>(null);
 	const listRef = useRef<HTMLUListElement | null>(null);
+	const sectionRef = useRef<HTMLElement | null>(null);
+	const holdRef = useRef<HoldState | null>(null);
+	const dragRef = useRef<DragState | null>(null);
+	const focusHandled = useRef<string | null>(null);
 
 	useEffect(() => {
 		setOrder(items);
-		setDrag(null);
+		applyDrag(null);
 	}, [items]);
+
+	useEffect(() => {
+		if (!autoEditId) {
+			focusHandled.current = null;
+			return;
+		}
+		if (focusHandled.current === autoEditId) return;
+		const item = items.find((candidate) => candidate.id === autoEditId);
+		if (!item) return;
+		focusHandled.current = autoEditId;
+		startEditing(item);
+	}, [autoEditId, items]);
+
+	// A held row owns the gesture once armed. Without this non-passive
+	// listener the sheet would start scrolling on the first vertical move
+	// and the browser would cancel the drag.
+	useEffect(() => {
+		const section = sectionRef.current;
+		if (!section) return;
+		const onTouchMove = (event: TouchEvent) => {
+			const hold = holdRef.current;
+			if ((!hold || hold.phase === "holding") && !dragRef.current) return;
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		section.addEventListener("touchmove", onTouchMove, { passive: false });
+		return () => section.removeEventListener("touchmove", onTouchMove);
+	}, []);
+
+	useEffect(() => {
+		return () => {
+			const hold = holdRef.current;
+			if (hold) clearHoldTimer(hold);
+			holdRef.current = null;
+			dragRef.current = null;
+		};
+	}, []);
+
+	function applyDrag(next: DragState | null) {
+		dragRef.current = next;
+		setDrag(next);
+	}
 
 	async function persistOrder(next: FavouritesListItem[]) {
 		if (next === order) return;
@@ -83,16 +137,10 @@ export function FavouritesList({
 		if (!ok) setOrder(items);
 	}
 
-	function startReordering() {
-		setOrder(items);
-		setReordering(true);
-		setEditingId(null);
+	function startEditing(item: FavouritesListItem) {
+		setEditingId(item.id);
+		setEditName(item.name);
 		setConfirmId(null);
-	}
-
-	function stopReordering() {
-		setDrag(null);
-		setReordering(false);
 	}
 
 	async function saveRename(id: string) {
@@ -108,50 +156,49 @@ export function FavouritesList({
 		if (ok) setConfirmId(null);
 	}
 
-	function startDrag(e: PointerEvent<HTMLButtonElement>, index: number) {
-		if (!reordering || savingOrder || e.button !== 0) return;
-		const row = e.currentTarget.closest("li");
-		if (!row) return;
-		const rect = row.getBoundingClientRect();
-		if (rect.height <= 0) return;
-
-		e.preventDefault();
-		e.currentTarget.focus();
-		try {
-			e.currentTarget.setPointerCapture(e.pointerId);
-		} catch {
-			/* pointer already gone */
+	function clearHoldTimer(hold: HoldState) {
+		if (hold.timer !== null) {
+			window.clearTimeout(hold.timer);
+			hold.timer = null;
 		}
+	}
 
-		const centers = Array.from(listRef.current?.children ?? []).map((child) => {
+	function cancelHold() {
+		const hold = holdRef.current;
+		if (!hold) return;
+		clearHoldTimer(hold);
+		holdRef.current = null;
+	}
+
+	function holdRows(): number[] {
+		return Array.from(listRef.current?.children ?? []).map((child) => {
 			const box = child.getBoundingClientRect();
 			return box.top + box.height / 2;
 		});
-
-		setDrag({
-			id: order[index].id,
-			index,
-			target: index,
-			startY: e.clientY,
-			startCenter: rect.top + rect.height / 2,
-			offsetY: 0,
-			height: rect.height,
-			centers,
-		});
-		vibrateIfEnabled(8);
 	}
 
-	function moveDrag(e: PointerEvent<HTMLButtonElement>) {
-		if (!drag) return;
-		e.preventDefault();
-		const offsetY = e.clientY - drag.startY;
-		const center = drag.startCenter + offsetY;
+	function makeDrag(hold: HoldState): DragState {
+		return {
+			id: hold.id,
+			index: hold.index,
+			target: hold.index,
+			startY: hold.startY,
+			startCenter: hold.startCenter,
+			offsetY: 0,
+			height: hold.height,
+			centers: hold.centers,
+		};
+	}
+
+	function pointDrag(base: DragState, clientY: number): DragState {
+		const offsetY = clientY - base.startY;
+		const center = base.startCenter + offsetY;
 
 		// Snap to the nearest original row centre. Using captured centres
 		// keeps the calculation stable while the other rows are transformed.
-		let target = drag.index;
-		let nearest = Math.abs((drag.centers[drag.index] ?? center) - center);
-		drag.centers.forEach((rowCenter, index) => {
+		let target = base.index;
+		let nearest = Math.abs((base.centers[base.index] ?? center) - center);
+		base.centers.forEach((rowCenter, index) => {
 			const distance = Math.abs(rowCenter - center);
 			if (distance < nearest) {
 				nearest = distance;
@@ -159,23 +206,111 @@ export function FavouritesList({
 			}
 		});
 
-		setDrag({ ...drag, offsetY, target });
+		return { ...base, offsetY, target };
 	}
 
-	function finishDrag(e: PointerEvent<HTMLButtonElement>) {
-		if (!drag) return;
+	function startDrag(e: PointerEvent<HTMLLIElement>, index: number) {
+		if (savingOrder || e.button !== 0) return;
+		if (startsOnControl(e.target, e.currentTarget)) return;
+		const row = e.currentTarget;
+		const rect = row.getBoundingClientRect();
+		if (rect.height <= 0) return;
+
+		cancelHold();
+		const hold: HoldState = {
+			id: order[index].id,
+			index,
+			pointerId: e.pointerId,
+			startX: e.clientX,
+			startY: e.clientY,
+			startCenter: rect.top + rect.height / 2,
+			height: rect.height,
+			centers: holdRows(),
+			phase: "holding",
+			timer: null,
+		};
+		holdRef.current = hold;
+		hold.timer = window.setTimeout(() => {
+			if (holdRef.current !== hold) return;
+			hold.timer = null;
+			hold.phase = "armed";
+			setArmedId(hold.id);
+			vibrateIfEnabled(10);
+		}, HOLD_MS);
+
+		try {
+			row.setPointerCapture(e.pointerId);
+		} catch {
+			return;
+		}
+	}
+
+	function moveDrag(e: PointerEvent<HTMLLIElement>) {
+		const hold = holdRef.current;
+		if (!hold || hold.pointerId !== e.pointerId) return;
+		const distance = Math.hypot(
+			e.clientX - hold.startX,
+			e.clientY - hold.startY,
+		);
+
+		if (hold.phase === "holding") {
+			if (e.pointerType === "mouse") {
+				if (distance <= MOUSE_DRAG_PX) return;
+				clearHoldTimer(hold);
+				hold.phase = "armed";
+			} else {
+				if (distance > CANCEL_PX) cancelHold();
+				return;
+			}
+		} else if (hold.phase === "armed" && distance < DRAG_START_PX) {
+			return;
+		}
+
+		e.preventDefault();
+		hold.phase = "dragging";
+		setArmedId(null);
+		const base = dragRef.current ?? makeDrag(hold);
+		applyDrag(pointDrag(base, e.clientY));
+	}
+
+	function finishDrag(e: PointerEvent<HTMLLIElement>) {
+		const hold = holdRef.current;
+		if (!hold || hold.pointerId !== e.pointerId) return;
+		clearHoldTimer(hold);
+		holdRef.current = null;
+		setArmedId(null);
+
 		try {
 			if (e.currentTarget.hasPointerCapture(e.pointerId)) {
 				e.currentTarget.releasePointerCapture(e.pointerId);
 			}
 		} catch {
-			/* pointer already gone */
+			void 0;
 		}
-		const target = drag.target;
-		setDrag(null);
-		if (target === drag.index) return;
-		vibrateIfEnabled(6);
-		void persistOrder(moveItem(order, drag.index, target));
+
+		const active = dragRef.current;
+		if (active) {
+			applyDrag(null);
+			if (active.target === active.index) return;
+			vibrateIfEnabled(6);
+			void persistOrder(moveItem(order, active.index, active.target));
+			return;
+		}
+
+		if (hold.phase === "holding") return;
+		const item = order[hold.index];
+		if (item) {
+			vibrateIfEnabled(6);
+			startEditing(item);
+		}
+	}
+
+	function cancelDrag(e: PointerEvent<HTMLLIElement>) {
+		const hold = holdRef.current;
+		if (!hold || hold.pointerId !== e.pointerId) return;
+		cancelHold();
+		setArmedId(null);
+		applyDrag(null);
 	}
 
 	function nudge(index: number, delta: number) {
@@ -213,21 +348,27 @@ export function FavouritesList({
 	}
 
 	return (
-		// While reordering, keep the parent drawer out of the gesture: Vaul
-		// otherwise treats a downward item drag as a swipe-to-dismiss.
-		<section className="space-y-2" data-vaul-no-drag={reordering ? "" : undefined}>
-			<div className="flex items-center justify-between">
+		// The list owns press, hold and drag. Keep Vaul out of the gesture so a
+		// downward item drag never becomes a swipe-to-dismiss.
+		<section
+			ref={sectionRef}
+			className="space-y-2"
+			data-vaul-no-drag=""
+		>
+			<div className="flex items-center justify-between gap-2">
 				<span className="text-sm font-medium">Saved</span>
-				{order.length > 1 && (
-					<button
-						type="button"
-						disabled={drag !== null || savingOrder}
-						onClick={() => (reordering ? stopReordering() : startReordering())}
-						className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-					>
-						{reordering ? "Done" : "Reorder"}
-					</button>
-				)}
+				<span
+					className="text-[11px] text-muted-foreground"
+					aria-live="polite"
+				>
+					{savingOrder
+						? "Saving…"
+						: drag
+							? "Drop to save"
+							: order.length > 0
+								? "Hold to edit or reorder"
+								: ""}
+				</span>
 			</div>
 
 			{loading ? (
@@ -242,13 +383,39 @@ export function FavouritesList({
 				<ul ref={listRef} className="divide-y rounded-xl border">
 					{order.map((item, index) => {
 						const dragging = drag?.index === index;
+						const armed = armedId === item.id;
 						return (
 							<li
 								key={item.id}
 								style={rowStyle(index)}
+								tabIndex={
+									editingId === item.id || confirmId === item.id ? -1 : 0
+								}
+								aria-label={`${item.name}. Hold or press Enter to edit; arrow keys reorder.`}
+								onPointerDown={(e) => startDrag(e, index)}
+								onPointerMove={moveDrag}
+								onPointerUp={finishDrag}
+								onPointerCancel={cancelDrag}
+								onLostPointerCapture={cancelDrag}
+								onContextMenu={(e) => {
+									if (startsOnControl(e.target, e.currentTarget)) return;
+									e.preventDefault();
+									startEditing(item);
+								}}
+								onKeyDown={(e: KeyboardEvent<HTMLLIElement>) => {
+									if (e.target !== e.currentTarget) return;
+									if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+										e.preventDefault();
+										nudge(index, e.key === "ArrowUp" ? -1 : 1);
+									}
+									if (e.key === "Enter" || e.key === " ") {
+										e.preventDefault();
+										startEditing(item);
+									}
+								}}
 								className={cn(
-									"flex items-center gap-2 px-3 py-1.5",
-									reordering && "select-none",
+									"flex select-none items-center gap-2 px-3 py-1.5",
+									armed && "bg-muted/60",
 									dragging && "bg-background shadow-lg",
 								)}
 							>
@@ -259,49 +426,11 @@ export function FavouritesList({
 									{favouriteInitials(item.name)}
 								</span>
 
-								{reordering ? (
-									<>
-										<span className="min-w-0 flex-1">
-											<span className="block truncate text-sm font-medium">
-												{item.name}
-											</span>
-											{item.detail && (
-												<span className="block truncate text-xs text-muted-foreground">
-													{item.detail}
-												</span>
-											)}
-										</span>
-										<Button
-											type="button"
-											size="icon-sm"
-											variant="ghost"
-											aria-label={`Reorder ${item.name}`}
-											className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
-											disabled={savingOrder}
-											onPointerDown={(e) => startDrag(e, index)}
-											onPointerMove={moveDrag}
-											onPointerUp={finishDrag}
-											onPointerCancel={() => setDrag(null)}
-											onLostPointerCapture={() => setDrag(null)}
-											onKeyDown={(e) => {
-												if (e.key === "ArrowUp") {
-													e.preventDefault();
-													nudge(index, -1);
-												}
-												if (e.key === "ArrowDown") {
-													e.preventDefault();
-													nudge(index, 1);
-												}
-											}}
-										>
-											<GripVertical className="size-4" aria-hidden />
-										</Button>
-									</>
-								) : editingId === item.id ? (
+								{editingId === item.id ? (
 									<>
 										<Input
 											aria-label={`Rename ${item.name}`}
-											className="rounded-lg"
+											className="min-w-0 flex-1 rounded-lg"
 											value={editName}
 											maxLength={60}
 											autoFocus
@@ -322,6 +451,19 @@ export function FavouritesList({
 											onClick={() => void saveRename(item.id)}
 										>
 											<Check className="size-4" aria-hidden />
+										</Button>
+										<Button
+											type="button"
+											size="icon-sm"
+											variant="ghost"
+											aria-label={`Remove ${item.name}`}
+											className="text-muted-foreground hover:text-destructive"
+											onClick={() => {
+												setConfirmId(item.id);
+												setEditingId(null);
+											}}
+										>
+											<Trash2 className="size-4" aria-hidden />
 										</Button>
 										<Button
 											type="button"
@@ -374,32 +516,10 @@ export function FavouritesList({
 												</span>
 											)}
 										</span>
-										<Button
-											type="button"
-											size="icon-sm"
-											variant="ghost"
-											aria-label={`Rename ${item.name}`}
-											onClick={() => {
-												setEditingId(item.id);
-												setEditName(item.name);
-												setConfirmId(null);
-											}}
-										>
-											<Pencil className="size-4" aria-hidden />
-										</Button>
-										<Button
-											type="button"
-											size="icon-sm"
-											variant="ghost"
-											aria-label={`Remove ${item.name}`}
-											className="text-muted-foreground hover:text-destructive"
-											onClick={() => {
-												setConfirmId(item.id);
-												setEditingId(null);
-											}}
-										>
-											<Trash2 className="size-4" aria-hidden />
-										</Button>
+										<GripVertical
+											className="size-4 shrink-0 text-muted-foreground/60"
+											aria-hidden
+										/>
 									</>
 								)}
 							</li>

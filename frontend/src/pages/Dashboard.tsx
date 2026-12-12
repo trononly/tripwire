@@ -40,7 +40,7 @@ import {
 } from "@/lib/motion-settings";
 import { useInView } from "@/hooks/use-in-view";
 import { cn } from "@/lib/utils";
-import { formatBucketLabel, formatMoney } from "@/lib/format";
+import { formatBucketLabel, formatMoney, formatMoneyShort } from "@/lib/format";
 import { addDays, flowWindow, windowSlices } from "@/lib/home-window";
 import { dueLabel, nextDue, toPlanLike } from "@/lib/recurring-plans";
 import { RecurringPlanSheet } from "@/components/recurring-plan-sheet";
@@ -117,7 +117,17 @@ function WeekOutChart({ weeks }: { weeks: WeekOut[] }) {
             tickMargin={6}
             tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
           />
-          <YAxis hide domain={[0, "dataMax"]} tickCount={3} />
+          <YAxis
+            width={48}
+            domain={[0, "dataMax"]}
+            tickCount={3}
+            tickFormatter={(value: number) =>
+              formatMoneyShort(Number(value) * 100)
+            }
+            tickLine={false}
+            axisLine={false}
+            tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+          />
           <ChartTooltip
             cursor={{ fill: "var(--muted)", opacity: 0.4 }}
             content={

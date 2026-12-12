@@ -22,6 +22,7 @@ export interface LipaFavouritesSheetProps {
 	kind: LipaKind;
 	favourites: LipaFavourite[];
 	loading: boolean;
+	autoEditId?: string | null;
 	defaultNumber: string;
 	defaultAccount: string;
 	onAdd: (
@@ -46,6 +47,7 @@ export function LipaFavouritesSheet({
 	kind,
 	favourites,
 	loading,
+	autoEditId,
 	defaultNumber,
 	defaultAccount,
 	onAdd,
@@ -164,6 +166,7 @@ export function LipaFavouritesSheet({
 					<FavouritesList
 						items={items}
 						loading={loading}
+						autoEditId={autoEditId}
 						onRename={onRename}
 						onRemove={onRemove}
 						onReorder={onReorder}

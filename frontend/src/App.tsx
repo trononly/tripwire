@@ -24,6 +24,7 @@ import { RestrictedSettingsGuide } from "@/components/restricted-settings-guide"
 import { MobileNav } from "@/components/mobile-nav";
 import { DevCommands } from "@/components/dev-commands";
 import { OnboardingTour } from "@/components/onboarding-tour";
+import { AppLock } from "@/components/app-lock";
 import { useOnboardingState, getDemoId, setDemoId, clearDemoId } from "@/lib/onboarding-state";
 import { SeedDemoStatement } from "../bindings/mpesa-analyzer/parseservice";
 import { demoTransactions } from "@/lib/demo-statement";
@@ -294,15 +295,39 @@ function App() {
                 />
                 <Route
                   path="/categories"
-                  element={<Categories transactions={txs} />}
+                  element={
+                    <Categories
+                      transactions={txs}
+                      scopeLabel={
+                        mode === "sms"
+                          ? (smsMetas.find((m) => m.id === sms.smsRecordId)
+                              ?.simLabel ??
+                            smsMetas.find((m) => m.id === sms.smsRecordId)
+                              ?.name ??
+                            "Active SMS wallet")
+                          : "Active statement"
+                      }
+                    />
+                  }
                 />
                 <Route
                   path="/send"
-                  element={<Send simKey={paySim} />}
+                  element={
+                    <Send
+                      simKey={paySim}
+                      transactions={txs}
+                      balanceCents={analysisResult?.totals.closingBalance ?? null}
+                    />
+                  }
                 />
                 <Route
                   path="/lipa"
-                  element={<Lipa simKey={paySim} />}
+                  element={
+                    <Lipa
+                      simKey={paySim}
+                      balanceCents={analysisResult?.totals.closingBalance ?? null}
+                    />
+                  }
                 />
                 <Route
                   path="/settings"
@@ -350,6 +375,8 @@ function App() {
           onOpenChange={sms.setGuideOpen}
           onRetry={sms.startSmsImport}
         />
+
+        <AppLock />
       </HashRouter>
     </ThemeProvider>
   );
